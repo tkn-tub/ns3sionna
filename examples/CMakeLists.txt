@@ -55,6 +55,14 @@ build_lib_example(
         LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libbuildings} ${libinternet} ${libapplications}
 )
 
+# Minimal NxN SU-MIMO (SVD): one AP, one station, simple room, TCP.
+build_lib_example(
+        NAME ns3sionna-example-sumimo-sionna
+        SOURCE_FILES example-sumimo-sionna.cc
+        LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libinternet} ${libapplications}
+                          ${libmobility} ${libpropagation} ${libspectrum}
+)
+
 # One AP with 1--8 antennas beamforming (MRT) to one station, Munich, TCP.
 build_lib_example(
         NAME ns3sionna-example-su-beamforming-sionna
