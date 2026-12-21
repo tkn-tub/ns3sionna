@@ -158,7 +158,10 @@ RunSimulation(SionnaHelper &sionnaHelper,
     delayModel->SetPropagationCache(propagationCache);
     spectrumChannel->SetPropagationDelayModel(delayModel);
 
+    constexpr double receiverNoiseFigureDb = 7.0;
+    spectrumLossModel->SetReceiverNoiseFigureDb(receiverNoiseFigureDb);
     SpectrumWifiPhyHelper spectrumPhy;
+    spectrumPhy.Set("RxNoiseFigure", DoubleValue(receiverNoiseFigureDb));
     spectrumPhy.SetChannel(spectrumChannel);
     spectrumPhy.SetErrorRateModel("ns3::NistErrorRateModel");
     spectrumPhy.Set("TxPowerStart", DoubleValue(20));
@@ -200,7 +203,8 @@ RunSimulation(SionnaHelper &sionnaHelper,
                               DoubleValue(50));
     mobility.Install(wifiStaNode);
 
-    wifiStaNode.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(45.0, 90.0, 1.5));
+    // Start at the LOS street location documented for this AP in watchdog-mimo.sh.
+    wifiStaNode.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(25.0, 30.0, 1.5));
     wifiApNode.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(8.5, 21.0, 27.0));
 
     InternetStackHelper stack;
