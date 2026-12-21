@@ -127,6 +127,32 @@ class MimoDataContractTest(unittest.TestCase):
         self.assertAlmostEqual(np.mean(np.abs(normalized) ** 2), 1.0)
         self.assertEqual(normalized.shape, cfr.shape)
 
+    def test_explicit_antenna_dimensions_with_one_antenna_on_one_side(self):
+        for nr, nt in ((1, 3), (3, 1)):
+            with self.subTest(rx=nr, tx=nt):
+                raw = np.empty((1, nr, 1, nt, 1, 2), dtype=complex)
+                raw[0, :, 0, :, 0, 0] = np.arange(1, 4).reshape(nr, nt) * (1 + 1j)
+                raw[0, :, 0, :, 0, 1] = np.arange(4, 7).reshape(nr, nt) * (1 - 1j)
+                node = message_pb2.ChannelStateResponse.ChannelState.RxNodeInfo()
+                append_cfr_to_message(node, [-1, 1], extract_link_cfr(raw, 0))
+                new_node = type(node).FromString(node.SerializeToString())
+                self.assertEqual((new_node.num_rx_antennas, new_node.num_tx_antennas), (nr, nt))
+                self.assertEqual(list(new_node.csi_real), [1, 2, 3, 4, 5, 6])
+                self.assertEqual(list(new_node.csi_imag), [1, 2, 3, -4, -5, -6])
+
+    def test_normalization_refuses_undefined_power(self):
+        for coefficient, error in ((0, "positive"), (np.nan, "non-finite"), (np.inf, "non-finite")):
+            with self.subTest(coefficient=coefficient), self.assertRaisesRegex(ValueError, error):
+                normalize_link_cfr(np.full((1, 2, 3), coefficient, dtype=complex))
+
+    def test_bad_tone_count_preserves_existing_message(self):
+        node = message_pb2.ChannelStateResponse.ChannelState.RxNodeInfo()
+        append_cfr_to_message(node, [-1, 1], np.ones((1, 2, 2)))
+        prior = node.SerializeToString()
+        with self.assertRaisesRegex(ValueError, "subcarrier counts"):
+            append_cfr_to_message(node, [-1], np.ones((2, 1, 2)))
+        self.assertEqual(node.SerializeToString(), prior)
+
     def test_multi_user_snapshot_round_trip_orders_identity_and_keeps_heterogeneous_rx(self):
         wire = self._make_multi_user_snapshot().SerializeToString()
         parsed = message_pb2.ChannelStateResponse.ChannelState()

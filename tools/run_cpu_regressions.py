@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Reuse existing CPU tests; exclude only the explicitly expensive RT checks."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -32,11 +33,17 @@ class DiagnosticResult(unittest.TextTestResult):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        '--strict', action='store_true',
+        help='Run live RT regressions and treat any skipped test as a failure',
+    )
+    args = parser.parse_args()
     runner = list((NS3 / 'build/utils').glob('*test-runner-*'))
     if len(runner) != 1:
         raise RuntimeError('Build test-runner and sionna-test first')
     for suite in ('he-effective-sinr-mapping', 'sionna', 'sionna-mimo-csi-feedback', 'dl-mu-mimo-runtime',
-                  'dl-mu-mimo-ru', 'he-dl-mu-spectrum-ru', 'ul-mu-mimo',
+                  'sionna-ideal-rate', 'dl-mu-mimo-ru', 'he-dl-mu-spectrum-ru', 'ul-mu-mimo',
                   'he-ul-mu-mimo-phy-adapter'):
         subprocess.run([str(runner[0]), '--suite=' + suite, '--verbose'], check=True, cwd=NS3)
     subprocess.run([sys.executable, str(SERVER / 'tests/test_imports.py')], check=True)
@@ -50,12 +57,19 @@ def main():
     tests = unittest.TestLoader().loadTestsFromNames(modules)
     selected = unittest.TestSuite()
     for test in flatten(tests):
-        if (type(test).__name__ == 'TestServerGeometry' or
-                test._testMethodName == 'test_fresh_process_real_traces_match_all_budgets_and_seeds'):
+        requires_fresh_rt = (
+            type(test).__name__ == 'TestServerGeometry'
+            or test._testMethodName == 'test_fresh_process_real_traces_match_all_budgets_and_seeds'
+        )
+        if requires_fresh_rt and not args.strict:
             print('Separate RT validation:', test.id(), flush=True)
         else:
             selected.addTest(test)
-    return 0 if unittest.TextTestRunner(verbosity=2, resultclass=DiagnosticResult).run(selected).wasSuccessful() else 1
+    result = unittest.TextTestRunner(verbosity=2, resultclass=DiagnosticResult).run(selected)
+    if args.strict and result.skipped:
+        print(f'Strict regression run failed: {len(result.skipped)} skipped tests', file=sys.stderr)
+        return 1
+    return 0 if result.wasSuccessful() else 1
 
 
 if __name__ == '__main__':
