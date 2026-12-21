@@ -99,6 +99,15 @@ The live downlink MU runner also reports per-station goodput and MU PPDU
 counts. Its apartment preset requires an apartment scene supplied by the
 user. See the [DL MU experiment guide](examples/performance-sionna-mumimo-monolith.md).
 
+## TGax Residential S1
+
+The companion TGax project generates an IEEE 802.11ax Residential S1
+scene and runs it against this ns3sionna module. Its S1 entry point
+supports SISO and 2×2 SU spatial multiplexing with fixed MCS. The
+instructions cover the mini and full layouts, seeds, YAML configuration
+and checks for packet delivery and spatial streams.
+[Run the S1 scenario](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-s1-integration/docs/S1_ENTRYPOINT.md)
+
 ## Validation and further reading
 
 - [Examples and launchers](examples)
