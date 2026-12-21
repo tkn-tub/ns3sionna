@@ -63,6 +63,8 @@ requires explicit trigger setup. The reference explains array, feedback,
 sounding and interference limits. [MIMO PHY reference](doc/mimo-phy.md)
 
 ## Examples
+Follow the [live SISO to DL MU-MIMO tutorial](doc/tutorial.md) for a guided
+run, configuration fragments and output checks.
 
 Run the synthetic examples from the ns-3.40 root. They use deterministic
 channel matrices and run without a Sionna server:
