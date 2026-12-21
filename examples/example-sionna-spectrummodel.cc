@@ -197,6 +197,8 @@ main(int argc, char* argv[])
 
     NodeContainer wifiApNode;
     wifiApNode.Create(1);
+    // Keep one look-ahead sample per receiver in the three-node topology.
+    sionnaHelper.SetSubMode(wifiStaNodes.GetN() + wifiApNode.GetN() - 1);
 
     Config::Set ("/NodeList/*/DeviceList/*/$ns3::WifiNetDevice/Phy/ChannelWidth", UintegerValue (channelWidth));
 
@@ -231,7 +233,11 @@ main(int argc, char* argv[])
     delayModel->SetPropagationCache(propagationCache);
     spectrumChannel->SetPropagationDelayModel(delayModel);
 
+    // Match the ns-3.40 Wi-Fi receiver's default noise figure in the HE adapter.
+    constexpr double receiverNoiseFigureDb = 7.0;
+    spectrumLossModel->SetReceiverNoiseFigureDb(receiverNoiseFigureDb);
     SpectrumWifiPhyHelper spectrumPhy;
+    spectrumPhy.Set("RxNoiseFigure", DoubleValue(receiverNoiseFigureDb));
     spectrumPhy.SetChannel(spectrumChannel);
     spectrumPhy.SetErrorRateModel("ns3::NistErrorRateModel");
     spectrumPhy.Set("TxPowerStart", DoubleValue(20));

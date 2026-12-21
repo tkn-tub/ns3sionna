@@ -75,6 +75,8 @@ main(int argc, char* argv[])
 
     NodeContainer wifiApNode;
     wifiApNode.Create(1);
+    // Keep one look-ahead sample per receiver in the three-node topology.
+    sionnaHelper.SetSubMode(wifiStaNodes.GetN() + wifiApNode.GetN() - 1);
 
     // Create a channel
     Ptr<YansWifiChannel> channel = CreateObject<YansWifiChannel>();
