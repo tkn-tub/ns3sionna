@@ -1,21 +1,20 @@
 # ns3sionna 2.0
 
-ns3sionna couples [NVIDIA Sionna RT](https://nvlabs.github.io/sionna/) with
-[ns-3](https://www.nsnam.org/) for Wi-Fi network simulation in ray-traced
-scenes. It supports antenna arrays, single-user MIMO and IEEE 802.11ax
-downlink multi-user MIMO.
+**Ray-traced Wi-Fi simulation in ns-3.** ns3sionna connects the IEEE 802.11
+stack in [ns-3](https://www.nsnam.org/) to [NVIDIA Sionna RT](https://nvlabs.github.io/sionna/).
+It supports SISO, single-user MIMO and IEEE 802.11ax downlink multi-user MIMO
+in indoor and outdoor scenes.
+
+[Quick start](#quick-start) · [Examples](#examples) · [Live tutorial](doc/tutorial.md) · [MIMO PHY reference](doc/mimo-phy.md)
 
 ## Quick start
 
-Use Linux with ns-3.40, a C++ compiler, CMake, Ninja, ZeroMQ and its C++
-headers, Protocol Buffers and its compiler, pkg-config, and patch. The
-Python server uses Sionna and Sionna RT 2.2.0, PyTorch 2.9.1, Mitsuba 3.9.1
-and Dr.Jit 1.5.0. Use Python 3.11 or newer. The CPU profile selects the
-PyTorch CPU wheel and the Mitsuba LLVM backend. Live CUDA runs require a
-usable NVIDIA driver and the Mitsuba CUDA backend.
+### Build the ns-3 module
 
-Place this version of the repository at `contrib/sionna` in an ns-3.40
-source tree. From the ns-3.40 root:
+Use Linux with **ns-3.40**, a C++ compiler, CMake, Ninja, ZeroMQ and its C++
+headers, Protocol Buffers and its compiler, pkg-config, and patch. Place the
+ns3sionna 2.0 checkout under `contrib/sionna` in the ns-3.40 source tree. Run
+from the ns-3.40 root:
 
 ```bash
 ./ns3 configure --enable-examples --enable-tests \
@@ -23,9 +22,14 @@ source tree. From the ns-3.40 root:
 cmake --build cmake-cache -j 4
 ```
 
-Configuration applies or verifies the six patches under [patches](patches)
-and generates the C++ and Python Protobuf bindings. For a separate Python
-environment, run these commands from the ns-3.40 root:
+Configuration applies or verifies the [ns-3.40 patches](patches) and
+generates the C++ and Python Protobuf bindings.
+
+### Set up the Python server
+
+Use Python 3.11 or newer. The server requirements pin Sionna and Sionna RT
+**2.2.0**, PyTorch **2.9.1**, Mitsuba **3.9.1**, and Dr.Jit **1.5.0**. From the
+same ns-3.40 root:
 
 ```bash
 python3 -m venv .venv
@@ -34,40 +38,18 @@ python -m pip install -r contrib/sionna/model/ns3sionna/requirements.txt
 python contrib/sionna/model/ns3sionna/tests/test_imports.py
 ```
 
-For a CPU-only installation, use
-[requirements_cpuonly.txt](model/ns3sionna/requirements_cpuonly.txt). The
-import check reports the selected Mitsuba variant. See the [Docker guide](docker/docker_howto.md)
-and [Singularity guide](singularity/singularity_howto.md) for container workflows.
-
-## MIMO PHY abstraction
-
-Sionna RT supplies propagation delay, wideband path loss and a complex
-channel matrix for each subcarrier. ns-3 uses these matrices for precoding,
-spatial detection and SINR calculation. The default HE mapping averages
-uncoded bit-error probabilities over data tones and streams, then maps the
-average back to an effective SINR. ns-3 uses its Wi-Fi error model to
-evaluate packet reception. The spectrum channel also models interference
-from other transmissions.
-
-| Mode | Integration |
-| --- | --- |
-| SISO | HE bit-error averaging or the legacy scalar mode |
-| SU spatial multiplexing | Open loop or fixed precoding with linear MMSE detection |
-| SU beamforming | MRT or SVD, with configuration-dependent CSI feedback and spatial power allocation |
-| HE downlink MU-MIMO | Helper-installed AP scheduler, joint precoding and per-user reception |
-| HE uplink MU-MIMO | Joint ZF/MMSE detection and an HE-TB receive adapter for explicitly configured trigger exchanges |
-
-The model assumes perfect receiver CSI and ideal synchronization. Its
-downlink MU scheduler uses a shared full-band resource unit. Uplink MU
-requires explicit trigger setup. The reference explains array, feedback,
-sounding and interference limits. [MIMO PHY reference](doc/mimo-phy.md)
+The import check reports the selected Mitsuba variant. For CPU-only
+execution, install [requirements_cpuonly.txt](model/ns3sionna/requirements_cpuonly.txt)
+for the PyTorch CPU wheel and use Mitsuba's LLVM backend. For live CUDA
+runs, check for `cuda_ad_mono_polarized` and use a compatible NVIDIA driver.
+[Docker](docker/docker_howto.md) · [Singularity](singularity/singularity_howto.md)
 
 ## Examples
-Follow the [live SISO to DL MU-MIMO tutorial](doc/tutorial.md) for a guided
-run, configuration fragments and output checks.
 
-Run the synthetic examples from the ns-3.40 root. They use deterministic
-channel matrices and run without a Sionna server:
+### Verify the build without a ray-tracing server
+
+These deterministic examples run from the ns-3.40 root. They use synthetic
+channels and explicitly supply the EESM parameter.
 
 ```bash
 ./ns3 run --no-build "ns3_wifi_sumimo_minimal --mcs=5 --referenceSnrDb=20 --packetSize=1200 --eesmBetaLinear=2"
@@ -76,46 +58,72 @@ channel matrices and run without a Sionna server:
 
 The SU example prints `validation=PASS`. The MU example prints
 `validation=passed` after checking downlink results and the explicitly
-configured uplink receive path. These synthetic tests supply their EESM
-beta explicitly.
+configured uplink receive path.
 
-For a live 2×2 SU-MIMO link, start the server in a terminal with the Python
-environment activated:
+### Run a live 2×2 SU-MIMO link
+
+In a terminal with the Python environment activated, start the server:
 
 ```bash
 cd contrib/sionna/model/ns3sionna
-python ns3sionna_server.py --rt_fast
+python -u ns3sionna_server.py --rt_fast
 ```
 
-From the ns-3.40 root in another terminal:
+Wait for `Sionna server socket ready`. From the ns-3.40 root in a second
+terminal, run:
 
 ```bash
 bash contrib/sionna/examples/example-sumimo-sionna.sh --antennas=2 --simTime=2 --snr=true
 ```
 
-The client prints mean TCP goodput and writes throughput and SNR CSVs
-under `results/example-sumimo-sionna/`. The server listens on port 5555.
-The live downlink MU runner also reports per-station goodput and MU PPDU
-counts. Its apartment preset requires an apartment scene supplied by the
-user. See the [DL MU experiment guide](examples/performance-sionna-mumimo-monolith.md).
+The example runs TCP over the bundled `simple_room` scene. It prints mean
+goodput and writes throughput and SNR CSVs to
+`results/example-sumimo-sionna/`. The server listens on port 5555.
+The [live tutorial](doc/tutorial.md) builds on this example and runs SISO,
+2×2 SU-MIMO and four-user DL MU-MIMO in the same scene. The
+[DL MU experiment guide](examples/performance-sionna-mumimo-monolith.md)
+covers the scheduler, experiment options and the optional external
+apartment scene.
+
+## MIMO PHY abstraction
+
+Sionna RT computes propagation delay, wideband path loss and complex
+channel matrices across subcarriers. ns-3 uses the matrices for precoding,
+spatial detection and SINR calculation. The default HE mapping averages
+uncoded bit-error probabilities over data tones and streams, converts
+the average to an effective SINR, and uses the ns-3 Wi-Fi error model to
+evaluate packet reception. The PHY handles interference from other
+transmissions as a scalar contribution after spatial detection.
+
+| Mode | Supported path |
+| --- | --- |
+| SISO | HE bit-error averaging or the legacy scalar mode |
+| SU spatial multiplexing | Open loop or fixed precoding with linear MMSE detection |
+| SU beamforming | MRT or SVD, with configuration-dependent CSI feedback and spatial power allocation |
+| HE downlink MU-MIMO | Helper-installed AP scheduler, joint precoding and per-user reception on a shared full-band resource unit |
+| HE uplink MU-MIMO | Joint ZF/MMSE detection and an HE-TB receive adapter for explicitly configured trigger exchanges |
+
+The model assumes perfect receiver CSI and ideal synchronization. The
+[MIMO PHY reference](doc/mimo-phy.md) covers the channel representation,
+the SINR/PER calculation, and the limits of scheduling, feedback and
+sounding. [Detailed MIMO API examples](doc/context7.md)
 
 ## TGax Residential S1
 
-The companion TGax project generates an IEEE 802.11ax Residential S1
-scene and runs it against this ns3sionna module. Its S1 entry point
-supports SISO and 2×2 SU spatial multiplexing with fixed MCS. The
-instructions cover the mini and full layouts, seeds, YAML configuration
-and checks for packet delivery and spatial streams.
-[Run the S1 scenario](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-s1-integration/docs/S1_ENTRYPOINT.md)
+The companion TGax project generates the Residential S1 scene and runs it
+against ns3sionna. Its S1 entry point supports SISO and 2×2 SU spatial
+multiplexing with fixed MCS. The guide covers the mini and full layouts,
+seeded station placement, YAML settings, and checks for received data and
+spatial stream counts. [Run the S1 scenario](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-s1-integration/docs/S1_ENTRYPOINT.md)
 
-## Validation and further reading
+## Validation and citation
 
-- [Examples and launchers](examples)
-- [Complete model specification and equations](ns3sionna_mimo_model.md)
 - [CPU regression and provenance workflow](doc/provenance-cpu-increment.md)
 - [CPU/CUDA backend comparison](doc/r6-backend-completion.md)
-- [Detailed MIMO API examples](doc/context7.md)
+- [Complete model specification and derivations](ns3sionna_mimo_model.md)
+- [Example source and launchers](examples)
 
-To cite ns3sionna, use [*Ns3 meets Sionna: Using Realistic Channels in Network
-Simulation*](https://arxiv.org/abs/2412.20524). Contact Anatolij Zubow or Sascha
-Roesler at TU Berlin for project questions.
+Please cite [*Ns3 meets Sionna: Using Realistic Channels in Network
+Simulation*](https://arxiv.org/abs/2412.20524) by Anatolij Zubow, Yannik
+Pilz, Sascha Roesler and Falko Dressler. Anatolij Zubow and Sascha Roesler
+at TU Berlin are the project contacts.

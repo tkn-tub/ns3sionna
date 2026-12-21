@@ -1,132 +1,166 @@
 # MIMO PHY reference
 
-This reference describes the supported IEEE 802.11ax abstraction in
-ns3sionna 2.0. It covers the numerical channel and its handoff to ns-3.
-The full mathematical and implementation record includes the derivations
-and historical validation. [Complete model specification (German)](../ns3sionna_mimo_model.md)
+This reference describes how ns3sionna 2.0 turns a ray-traced channel into
+an IEEE 802.11ax packet reception. See the [live tutorial](tutorial.md) for
+run commands and the [complete model specification](../ns3sionna_mimo_model.md)
+for full derivations, equations and historical validation.
 
-## Channel contract
+## Data path
 
-Sionna RT traces the requested directed links at the selected positions,
-orientations and simulation time. The server sends delay, scalar wideband
-path loss and the normalized complex channel frequency response (CFR)
-through ZeroMQ and Protobuf. The propagation cache holds channel states
-with validity intervals and supports both single-link and aligned
-multi-user snapshots.
+```mermaid
+flowchart LR
+    RT["Sionna RT"] -->|"Delay, wideband loss, normalized CFR"| Cache["ns-3 propagation cache"]
+    Cache --> Link["Precoding and detection"]
+    Link --> Map["Effective SINR per receiver"]
+    Map --> PHY["SpectrumWifiPhy and Wi-Fi error model"]
+```
 
-For subcarrier $k$, the raw matrix $H[k]$ has $N_r$ receive ports and
-$N_t$ transmit ports. Averaging over all tones and port pairs gives
+The Python server traces directed links at the requested simulation time
+using the current node positions and orientations. ZeroMQ carries the
+Protobuf responses to ns-3. The cache tracks validity intervals and
+supports both single links and aligned multi-user snapshots.
+
+## Channel representation and power
+
+For each subcarrier $k$, the raw channel frequency response (CFR)
+$H[k]$ has $N_r$ receive ports and $N_t$ transmit ports. For $K$ subcarriers,
+the server separates average power from the frequency-selective matrix:
 
 $$
 P_{\rm mean}=\frac{1}{K N_r N_t}\sum_{k,r,t}|H[k]_{r,t}|^2,
-\quad L_{\rm wb}=-10\log_{10}P_{\rm mean},
-\quad \widehat H[k]=H[k]/\sqrt{P_{\rm mean}}.
+\qquad
+L_{\rm wb}=-10\log_{10}P_{\rm mean},
+\qquad
+\widehat H[k]=\frac{H[k]}{\sqrt{P_{\rm mean}}}.
 $$
 
-The normalized CFR has unit mean power across the full tensor. Protobuf
-serializes its real and imaginary parts in subcarrier–RX–TX order with
-flat index `(k * numRxAntennas + r) * numTxAntennas + t`. Omitted
-antenna dimensions preserve the legacy 1×1 interpretation. Explicit array
-dimensions count antenna ports, including the polarization factor.
+The normalized tensor has unit mean power over all subcarriers and port
+pairs. Protobuf transmits real and imaginary coefficients in
+subcarrier–RX–TX order. The flat index is
+`(k * numRxAntennas + r) * numTxAntennas + t`. Omitted antenna dimensions
+retain the 1×1 interpretation. Explicit dimensions count ports and
+include the polarization factor.
 
-Wideband loss enters the link budget once. Stream power allocation is a
-separate operation. [Wire contract and normalization](../ns3sionna_mimo_model.md#4-datenmodell-und-ipc-vertrag)
+Wideband loss enters the link budget once. Stream power allocation
+operates on the normalized channel. [Wire contract and normalization](../ns3sionna_mimo_model.md#4-datenmodell-und-ipc-vertrag)
 
-## Single-user transmission and detection
+## Single-user spatial processing
 
-Let $W[k]$ map streams to transmit ports, and let the diagonal matrix
-$P[k]$ specify stream power fractions. Under unit-power precoder columns,
-the fractions sum to one on the modeled tone. The open-loop case uses
-identity precoding and equal power. A fixed precoder or a helper-selected
-MRT or SVD precoder uses the corresponding transmission weights.
+For unit-power precoder columns, let $W[k]$ map streams to transmit ports
+and let the diagonal matrix $P[k]$ hold nonnegative stream power fractions
+that sum to one on the modeled tone. The open-loop path uses identity
+weights and equal power. A fixed precoder or a helper-selected MRT or SVD
+precoder supplies the corresponding weights.
 
-Define $A[k]=\widehat H[k]W[k]P[k]^{1/2}$ and let $\rho$ be the
-reference SNR from transmit power, wideband loss and receiver noise in
-the configured bandwidth. The linear MMSE model computes
+With $A[k]=\widehat H[k]W[k]P[k]^{1/2}$ and reference SNR $\rho$ from the
+transmit power, wideband loss and receiver noise, the linear MMSE
+detector computes
 
 $$
-E[k]=(I+\rho A[k]^{H}A[k])^{-1}, \qquad
-\gamma_s[k]=1/E[k]_{s,s}-1.
+E[k]=\left(I+\rho A[k]^{H}A[k]\right)^{-1},
+\qquad
+\gamma_s[k]=\frac{1}{E[k]_{s,s}}-1.
 $$
 
-This retains frequency selectivity, spatial rank, inter-stream interference
-and receiver noise enhancement. With one port at each end and one stream,
-it reduces to the scalar per-tone SNR. MRT supports single-stream MISO
-with current, perfect CSI. SVD supports equal power and, under its
-configuration constraints, quantized feedback and aging. Spatial
-water-filling requires current, unquantized CSI.
-[Precoding and detection](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
+Here $E[k]$ is the error covariance and $\gamma_s[k]$ is the
+post-detection SINR of stream $s$. This calculation retains frequency
+selectivity, spatial rank, inter-stream interference and receiver noise
+enhancement. For a single port at each end, it reduces to the scalar
+per-tone SNR.
 
-## Effective SINR and packet reception
+| Precoding | CSI and power allocation |
+| --- | --- |
+| Open loop | Equal total transmit power allocation across streams |
+| Fixed $W[k]$ | Caller-provided weights with validated dimensions and power |
+| MRT | One stream over a MISO link with current, perfect CSI |
+| SVD | Equal power with supported quantization and aging options. Spatial water-filling uses current, unquantized CSI. |
 
-For an HE MCS using modulation $M$, ns-3 applies the AWGN uncoded BER
-function $b_M$ to each post-detection symbol SINR on an allocated data tone.
-It averages those probabilities over the user's data tones and streams,
-then computes $\gamma_{\rm eff}=b_M^{-1}(\overline b)$. Pilots and nulls
-are excluded from the data-tone average. The ns-3 error-rate model
-accounts for coding and packet reception. `MEAN_UNCODED_BER` is the
-default in the supported HE paths. `EESM` is an explicit alternative and
-requires a positive caller-supplied beta for each used HE MCS. The
-calibrated 1×1 EESM pilot applies only in its matching PHY context.
+[Precoding and detector derivations](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
 
-For matrix-processed HE receptions, the adapter hands `SpectrumWifiPhy`
-an equivalent receive PSD. If $P_N$ is receiver noise power and $G$ is
-the diversity factor used by the ns-3 error path, the equivalent power
-is $\gamma_{\rm eff}P_N/G$. This yields the intended effective SINR in
-the absence of external interference. External interference remains a
-scalar contribution in the PHY after spatial detection. In the 1×1 HE
-default, the BER wrapper maps the per-tone PSD within the reception
-chunks. `LEGACY_SISO` selects the original scalar compatibility path.
-[PHY coupling](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
+## From stream SINR to packet reception
 
-## Downlink and uplink MU-MIMO
+For each receiver, `MEAN_UNCODED_BER` applies the AWGN uncoded BER
+function $b_M$ for the selected modulation $M$ to every post-detection
+symbol SINR on an allocated data tone. For $K_u$ data tones and $N_s$
+streams of user $u$, the map is
 
-For HE downlink MU, `SionnaMimoHelper::InstallDownlink` configures the AP
-scheduler and its receiver and CSI-provider contract. A group uses a
-common full-band RU. The implementation supports fixed, ZF, regularized
-ZF and SNR-weighted MMSE precoding. Each user's receiver includes
-residual cross-user interference and the selected detector. SINR
-compression and PER are evaluated separately for each user. The total
-scheduled streams fit within the AP transmit array.
+$$
+\overline b_u=\frac{1}{K_uN_s}\sum_{k,s}b_M\left(\gamma_{u,s}[k]\right),
+\qquad
+\gamma_{\mathrm{eff},u}=b_M^{-1}\left(\overline b_u\right).
+$$
+
+Pilots and nulls are excluded. The Wi-Fi error-rate model evaluates
+coded packet reception from the resulting scalar. `EESM` is available
+as an explicit alternative and requires a positive caller-supplied beta
+for every used HE MCS. The calibrated 1×1 EESM pilot applies in its
+matching PHY context.
+
+For matrix-processed HE receptions, the adapter passes an equivalent
+receive PSD to `SpectrumWifiPhy`. Let $P_N$ denote the receiver noise
+power and $G$ the diversity factor used by ns-3's error path. The equivalent
+receive power is $P_{\rm eq}=\gamma_{\rm eff}P_N/G$. With additional scalar
+interference power $I$, the PHY uses
+$\gamma_{\rm phy}=\gamma_{\rm eff}P_N/(P_N+I)$. This recovers the effective
+SINR in the absence of external interference and accounts for array gain
+once.
+
+The 1×1 HE default maps the per-tone PSD within the reception chunks
+through a BER wrapper. `LEGACY_SISO` selects the original scalar path.
+[Effective-SINR mapping and PHY coupling](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
+
+## Multi-user processing
+
+### HE downlink
+
+`SionnaMimoHelper::InstallDownlink` configures the AP scheduler and
+binds the station devices and the CSI provider. A scheduled group shares
+a full-band resource unit. The AP supports fixed, ZF, regularized ZF and
+SNR-weighted MMSE precoding. Each receiver accounts for residual
+cross-user interference. Effective SINR and PER are evaluated separately
+for each user, and the total stream count fits within the AP array.
 
 All stations in one live multi-antenna MU run share the same receive-array
 dimensions. The multi-antenna path uses one stream per station antenna,
 up to four per station, with perfect feedback and sounding disabled.
-Compressed HE MU feedback supports one receive antenna per station and
-the documented bandwidths and tone groupings. Optional periodic
-sounding models airtime and CSI age. Feedback availability, grouping and
-ideal CSI-based rate selection change the interpretation of results.
+Compressed HE MU feedback supports single-antenna stations and the
+documented bandwidths and tone groupings. Optional periodic sounding
+accounts for airtime and CSI age. Grouping and ideal CSI-based rate
+selection influence the observed throughput.
 
-For HE uplink MU, the analytical link model and HE-TB adapter support
-joint ZF or MMSE detection across simultaneous participants. The example
-uses an explicitly arranged trigger exchange. The public helper installs
-the downlink scheduler. Configure uplink triggers separately.
+### HE uplink
+
+The analytical link model and HE-TB receive adapter support joint ZF or
+MMSE detection across simultaneous participants. The synthetic example
+demonstrates an explicitly arranged trigger exchange. The public helper
+installs the downlink scheduler. Configure uplink triggers separately.
 [Scheduler and helper API](../ns3sionna_mimo_model.md#6-high-level-api)
 
-## Configuration and interpretation
+## Configuration and model limits
 
-Use `SionnaMimoHelper` to configure the antenna ports, streams,
+Use `SionnaMimoHelper` to configure the antenna ports, stream limits,
 precoding, receiver noise figure and effective-SINR mapping. Match the
-noise figure at the PHY and the channel adapter. Install a single
-`SionnaSpectrumPropagationLossModel` on the channel for MIMO reception.
-The helper validates an entire configuration before applying it.
+noise figure at the PHY and the channel adapter. Use one
+`SionnaSpectrumPropagationLossModel` per MIMO channel. The helper validates
+the configuration before applying it.
 
-Receiver CSI and time/frequency synchronization are ideal. Live Sionna
-RT uses scene-wide transmit and receive arrays. Cross-BSS interference
-is scalar at the PHY. The scheduler uses a common full-band RU and
-does not combine OFDMA with spatial multiplexing. Sounding accounts for
-duration and freshness, without a modeled NDPA/NDP and feedback-frame
-exchange. EHT data PPDUs are outside the supported Wi-Fi PHY scope.
-[Known limits](../ns3sionna_mimo_model.md#8-bekannte-grenzen)
-
-## Evidence and example entry points
-
-| Evidence | Where to find it |
+| Aspect | Model boundary |
 | --- | --- |
-| Analytical CFR, precoding, power and SISO reduction checks | [Native model test suite](../test/sionna-test-suite.cc) |
+| Channel knowledge | Perfect receiver CSI and ideal time and frequency synchronization |
+| Live arrays | Scene-wide transmit and receive array definitions |
+| External interference | Scalar post-detection contribution, including inter-BSS interference |
+| Downlink scheduling | Shared full-band RU for spatial multiplexing. Combined OFDMA and MU-MIMO are outside the modeled scheduler. |
+| Sounding | Airtime and CSI age, with no modeled NDPA/NDP or MAC feedback-frame exchange |
+| Wi-Fi generation | Supported HE data paths. EHT data PPDUs are outside the supported Wi-Fi PHY scope. |
+
+[Complete assumptions and limitations](../ns3sionna_mimo_model.md#8-bekannte-grenzen)
+
+## Verification and example code
+
+| What to inspect | Source |
+| --- | --- |
+| CFR contract, power allocation, precoding and the scalar SISO limit | [Native model tests](../test/sionna-test-suite.cc) |
 | Mean-BER mapping and HE data-tone selection | [HE SINR mapping tests](../test/he-effective-sinr-mapping-test-suite.cc) |
 | Deterministic SU and DL/UL MU checks | [SU example](../examples/ns3_wifi_sumimo_minimal.cc), [MU example](../examples/ns3_wifi_mumimo.cc) |
-| Live 2×2 SU and four-user HE downlink MU | [SU launcher](../examples/example-sumimo-sionna.sh), [DL MU experiment guide](../examples/performance-sionna-mumimo-monolith.md) |
-| Reference exports and comparison scope | [Phase-5 contract](phase5-messvertrag.md), [CPU/CUDA study](r6-backend-completion.md) |
-
-See the [README](../README.md#examples) for run commands.
+| Live SU links and four-user downlink MU | [Live tutorial](tutorial.md), [SU launcher](../examples/example-sumimo-sionna.sh), [DL MU experiment guide](../examples/performance-sionna-mumimo-monolith.md) |
+| Saved reference studies and comparison scope | [Phase-5 contract](phase5-messvertrag.md), [CPU/CUDA study](r6-backend-completion.md) |
