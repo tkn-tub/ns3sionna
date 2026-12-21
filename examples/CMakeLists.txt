@@ -140,7 +140,19 @@ build_lib_example(
 build_lib_example(
     NAME ns3_wifi_ber_mapping
     SOURCE_FILES ns3_wifi_ber_mapping.cc
-    LIBRARIES_TO_LINK ${libsionna} ${libwifi} protobuf::libprotobuf
+    LIBRARIES_TO_LINK ${libsionna} ${libwifi}
+)
+# ns-3.40 filters imported targets from build_lib_example's dependency list.
+if(TARGET ns3_wifi_ber_mapping)
+    target_link_libraries(ns3_wifi_ber_mapping protobuf::libprotobuf)
+endif()
+
+# Entry point used by performance-sionna-tcp.sh and watchdog.sh.
+build_lib_example(
+    NAME ns3sionna-performance-sionna-tcp
+    SOURCE_FILES performance-sionna-tcp.cc
+    LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libinternet} ${libapplications}
+                      ${libmobility} ${libpropagation} ${libspectrum}
 )
 
 # TCP-style, one-AP/many-STA MIMO experiment with opt-in packet diagnostics.
