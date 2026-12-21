@@ -24,4 +24,4 @@ for option in "$@"; do
 done
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 1
-./ns3 run ns3sionna-example-sumimo-sionna -- "$@"
+./ns3 run --no-build ns3sionna-example-sumimo-sionna -- "$@"

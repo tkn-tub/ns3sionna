@@ -33,7 +33,7 @@ main()
     NodeContainer nodes;
     nodes.Create(2);
     MobilityHelper mobility;
-    mobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
+    mobility.SetMobilityModel("ns3::SionnaMobilityModel");
     mobility.Install(nodes);
     const auto tx = nodes.Get(0)->GetObject<MobilityModel>();
     const auto rx = nodes.Get(1)->GetObject<MobilityModel>();
