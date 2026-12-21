@@ -46,13 +46,16 @@ PLACEMENTS=(
     # LoS spots measured at 20 dBm: (25,30,1.5) 32 m 21 -> 33 dB; (20,45,1.5) 37 m
     # 25 -> 31 dB; (60,21,1.5) 57 m and (45,90,1.5) 82 m: no link (30 dBm: 14 -> 23 dB).
 )
+if [[ -n ${SWEEP_PLACEMENT:-} ]]; then
+    PLACEMENTS=("$SWEEP_PLACEMENT")
+fi
 CHECK_APARTMENT_AREAS=true      # false: allow apartment STAs outside the areas above
-RATE_CONTROLS=(ideal minstrel)  # ideal: SionnaIdealRateWifiManager | minstrel: Minstrel-HT
-TX_POWERS=(20 30)               # total transmit power per device, dBm
+read -r -a RATE_CONTROLS <<< "${SWEEP_RATE_CONTROLS:-ideal minstrel}"  # ideal: SionnaIdealRateWifiManager | minstrel: Minstrel-HT
+read -r -a TX_POWERS <<< "${SWEEP_TX_POWERS:-20 30}"               # total transmit power per device, dBm
 SPEEDS=(0)                      # STA random-walk speed, m/s; 0 = static
 COHERENCE_TIMES=(0)             # Sionna cache coherence time, ms; 0 = dynamic
-AP_ANTENNAS=(1 2 3 4 5 6 7 8)   # 1 = SISO; 1 STA: MRT; 2+ STAs: MU ZF/RZF
-NUM_STAS=(1)                    # 1..8; MU needs AP antennas >= STAs x STA antennas
+read -r -a AP_ANTENNAS <<< "${SWEEP_AP_ANTENNAS:-1 2 3 4 5 6 7 8}"   # 1 = SISO; 1 STA: MRT; 2+ STAs: MU ZF/RZF
+read -r -a NUM_STAS <<< "${SWEEP_NUM_STAS:-1}"                    # 1..8; MU needs AP antennas >= STAs x STA antennas
 STA_ANTENNAS=(1)                # antennas per STA (1xN row); 1 STA: 1..8 (SVD), MU: 1..4, one stream each
 SEEDS=(1)                       # shared ns-3/Sionna seed
 # Station sweep (replaces performance-sionna-mumimo-sta-sweep.sh): the arc
@@ -62,7 +65,7 @@ SEEDS=(1)                       # shared ns-3/Sionna seed
 # ═══ FIXED SETTINGS - identical for every run ══════════════════════════════════
 export TRANSPORT=udp            # udp: saturated downlink, no transport ACKs | tcp
 export DATA_RATE=1000           # offered load per STA, Mb/s (above capacity = saturated)
-export SIMULATION_TIME_SECONDS=10
+export SIMULATION_TIME_SECONDS=${SIMULATION_TIME_SECONDS:-10}
 export TRAFFIC_START_SECONDS=1  # traffic starts after association
 export REPORT_INTERVAL_MS=100   # throughput reporting interval
 export CHANNEL_WIDTH_MHZ=20     # 20 | 40 | 80 | 160
@@ -93,7 +96,7 @@ export VERBOSE=false
 START_SERVER=true               # false: use a server already listening on SERVER_URL
 export SERVER_URL=tcp://localhost:5555
 SERVER_PYTHON=${SERVER_PYTHON:-python3}  # Python of the Sionna environment
-RT_FAST=false                   # false: depth 5, diffuse, diffraction | true: depth 3
+RT_FAST=${RT_FAST:-false}                   # false: depth 5, diffuse, diffraction | true: depth 3
 EQUIDISTANT_WALK_STEPS=100000   # server mobility tick, ns
 SERVER_STARTUP_TIMEOUT_SECONDS=120
 RUN_TIMEOUT_SECONDS=1800        # per run; 0 = no limit
