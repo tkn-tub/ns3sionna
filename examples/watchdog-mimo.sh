@@ -100,7 +100,7 @@ RUN_TIMEOUT_SECONDS=1800        # per run; 0 = no limit
 SWEEP_TIMEOUT_SECONDS=${SWEEP_TIMEOUT_SECONDS:-7200}  # whole sweep incl. build; then every process it started is killed; 0 = no limit
 MAX_RETRIES=3                   # retries per run after a server crash or timeout
 CHECK_INTERVAL=1                # seconds between server-liveness checks
-BUILD=true                      # build the monolith once before the sweep
+BUILD=${BUILD:-true}             # build the monolith once before the sweep
 OUTPUT_BASE=${OUTPUT_BASE:-"$NS3_DIR/results/mumimo-monolith/$(date +%Y%m%d_%H%M%S)-watchdog"}
 # ═══ END OF SETTINGS ═══════════════════════════════════════════════════════════
 

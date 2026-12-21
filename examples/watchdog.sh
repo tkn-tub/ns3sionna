@@ -131,18 +131,16 @@ start_run() {
     mkdir -p "$OUTPUT_DIR"
 
     cd "$EXAMPLES" || exit 1
-    bash "./performance-sionna-tcp.sh" &
+    setsid bash "./performance-sionna-tcp.sh" &
     EXP_PID=$!
     echo "[watchdog] Run started (PID=${EXP_PID}): tc=${tc}ms seed=${seed}"
 }
 
 stop_run() {
-    if [[ -n "$EXP_PID" ]] && kill -0 "$EXP_PID" 2>/dev/null; then
-        kill "$EXP_PID" 2>/dev/null
+    if [[ -n "$EXP_PID" ]]; then
+        kill -- "-$EXP_PID" 2>/dev/null || true
         wait "$EXP_PID" 2>/dev/null || true
     fi
-    # Also kill any ns3 child that may have been spawned
-    pkill -f "ns3sionna-performance-sionna-tcp" 2>/dev/null || true
     EXP_PID=""
 }
 

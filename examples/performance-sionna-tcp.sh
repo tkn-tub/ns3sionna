@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-cd ../../../
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 
 # ── Parameter defaults (overridden by watchdog via env) ──────────────────────
 MODE=${MODE:-2}
@@ -45,7 +45,7 @@ EXTRA_FLAGS=""
 [[ "$ENABLE_RATE_TRACE" == "true" ]] && EXTRA_FLAGS="$EXTRA_FLAGS --minstrelRateTrace=true"
 
 # ── Run simulation ────────────────────────────────────────────────────────────
-./ns3 run "ns3sionna-performance-sionna-tcp \
+./ns3 run --no-build "ns3sionna-performance-sionna-tcp \
   --sim_max_stas=${NUM_STAS} \
   --environment=${ENVIRONMENT} \
   --mobile_scenario=true \
