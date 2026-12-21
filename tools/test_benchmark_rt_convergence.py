@@ -187,15 +187,17 @@ class TestConvergencePolicy(unittest.TestCase):
                 self.assertEqual(float(summary[field]), rows[0][field])
             for field in ("init_seconds", "cfr_seconds", "analysis_seconds", "native_process_seconds"):
                 self.assertGreater(float(summary[field]), 0)
+        control = Path(os.environ.get(
+            "SUMIMO_LIVE_CONVERGENCE_RESULTS", base.MODULE / "data/phase5_2_sample_convergence"
+        ))
         for record in manifest["configurations"]:
             directory = output / record["case_id"] / f"seed_{record['seed']}"
             self.assertEqual(base.sha256(directory / "configuration.pb"), record["configuration_sha256"])
             for trace in record["traces"]:
                 path = directory / f"samples_{trace['samples_per_src']}" / f"channel_{trace['repetition']:02d}.pb"
                 self.assertEqual(base.sha256(path), trace["channel_sha256"])
-                # Initial RT channel must match the established 5.2.2 control.
-                old = base.MODULE / "data/phase5_2_sample_convergence" / path.relative_to(output)
-                self.assertEqual(path.read_bytes(), old.read_bytes())
+                # The initial RT channel must match an independent 5.2.2 control.
+                self.assertEqual(path.read_bytes(), (control / path.relative_to(output)).read_bytes())
         for (case, seed, budget, repetition, age, kind), rows in metrics.items():
             path = output / case / f"seed_{seed}" / f"samples_{budget}" / f"channel_{repetition:02d}.pb"
             response = base.message_pb2.ChannelStateResponse.FromString(path.read_bytes())
@@ -386,14 +388,16 @@ class TestConvergenceExport(unittest.TestCase):
 
     def test_fresh_process_real_traces_match_all_budgets_and_seeds(self):
         env_class, _ = base.runtime()
+        control = Path(os.environ.get("SUMIMO_LIVE_CONVERGENCE_RESULTS", self.output))
         for case_id, seed, budget in (("case_03", 42, 10000), ("case_05", 43, 100000),
                                      ("case_06", 44, 1000000)):
             with self.subTest(case=case_id, seed=seed, budget=budget):
-                config = base.message_pb2.SimInitMessage.FromString(
-                    (self.config_dir(case_id, seed) / "configuration.pb").read_bytes())
+                config_path = (self.config_dir(case_id, seed) / "configuration.pb").relative_to(self.output)
+                channel_path = self.channel_path(case_id, seed, budget).relative_to(self.output)
+                config = base.message_pb2.SimInitMessage.FromString((control / config_path).read_bytes())
                 response, _, _, _ = base.trace(config, env_class, budget)
                 self.assertEqual(response.SerializeToString(deterministic=True),
-                                 self.channel_path(case_id, seed, budget).read_bytes())
+                                 (control / channel_path).read_bytes())
 
 
 if __name__ == "__main__":

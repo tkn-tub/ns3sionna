@@ -179,8 +179,11 @@ class TestServerGeometry(unittest.TestCase):
     def test_fresh_raytraces_match_frozen_reference(self):
         # The reference sweep was created in a different Python process. Check
         # real RT replay as well as the separate native replay of all 12 channels.
-        output = Path(os.environ.get("SUMIMO_BENCHMARK_RESULTS",
-                                     benchmark.MODULE / "data/phase5_2_spacing_orientation"))
+        output = Path(os.environ.get(
+            "SUMIMO_LIVE_BENCHMARK_RESULTS",
+            os.environ.get("SUMIMO_BENCHMARK_RESULTS",
+                           benchmark.MODULE / "data/phase5_2_spacing_orientation"),
+        ))
         env_class, _ = benchmark.runtime()
         for case_id in ("case_00", "case_05", "case_10"):
             with self.subTest(case=case_id):
