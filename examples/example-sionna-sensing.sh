@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 
 echo "Running ns3"
-./ns3 run --no-build ns3sionna-example-sionna-sensing
+./ns3 run --no-build ns3sionna-example-sionna-sensing -- "--environment=${ENVIRONMENT:-simple_room/simple_room.xml}" "$@"
 
 echo "Plotting results"
 shopt -s nullglob
