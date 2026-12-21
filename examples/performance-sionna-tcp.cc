@@ -636,7 +636,10 @@ RunSimulation(  const std::string environment,
     delayModel->SetPropagationCache(propagationCache);
     spectrumChannel->SetPropagationDelayModel(delayModel);
 
+    constexpr double receiverNoiseFigureDb = 7.0;
+    spectrumLossModel->SetReceiverNoiseFigureDb(receiverNoiseFigureDb);
     SpectrumWifiPhyHelper spectrumPhy;
+    spectrumPhy.Set("RxNoiseFigure", DoubleValue(receiverNoiseFigureDb));
     spectrumPhy.SetChannel(spectrumChannel);
     spectrumPhy.SetErrorRateModel("ns3::NistErrorRateModel");
     spectrumPhy.Set("TxPowerStart", DoubleValue(TX_POWER_DBM));
