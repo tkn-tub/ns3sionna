@@ -21,7 +21,7 @@ SERVER_DIR="$EXAMPLES/../model/ns3sionna"
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # Coherence times (ms) to sweep over. Add or remove values freely.
-COHERENCE_TIMES=(0 1 10 100 1000)
+read -r -a COHERENCE_TIMES <<< "${COHERENCE_TIMES_MS:-0 1 10 100 1000}"
 
 # Seed range (inclusive)
 START_SEED=1
@@ -29,10 +29,10 @@ END_SEED=1
 
 # Simulation parameters exported to the runner script
 export RUN_LABEL=${RUN_LABEL:-$(date +%Y%m%d_%H%M%S)}
-export MODE=2
+export MODE=${MODE:-2}
 export NUM_RES=16
 export NUM_STAS=1
-export MOBILE_SPEED=7
+export MOBILE_SPEED=${MOBILE_SPEED:-7}
 export DATA_RATE=150
 export RATE_ADAPTATION=${RATE_ADAPTATION:-minstrel}
 export MCS=${MCS:-11}
@@ -52,7 +52,7 @@ export ENABLE_RATE_TRACE=false
 export EQUIDISTANT_WALK_STEPS=${EQUIDISTANT_WALK_STEPS:-100000}
 
 # How many seconds between health-check polls
-CHECK_INTERVAL=60
+CHECK_INTERVAL=${CHECK_INTERVAL:-60}
 
 # Max wall-clock seconds one run may take before it is treated like a crash.
 # Set to 0 to disable.
@@ -101,7 +101,9 @@ start_server() {
     mkdir -p "$OUTPUT_BASE"
     cd "$SERVER_DIR" || { echo "Cannot cd to $SERVER_DIR"; exit 1; }
     export NS3SIONNA_MODEL_FOLDER="$SERVER_DIR/models"
-    python ns3sionna_server.py \
+    local rt_args=()
+    if [[ ${RT_FAST:-false} == true ]]; then rt_args+=(--rt_fast); fi
+    python -u ns3sionna_server.py "${rt_args[@]}" \
         --equidistant_walk_steps "$EQUIDISTANT_WALK_STEPS" >> "$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
     echo "[watchdog] Server PID=${SERVER_PID}, waiting for init..."
