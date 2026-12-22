@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
+from threading import RLock
 import time
 
 import numpy as np
@@ -38,6 +39,8 @@ class SessionRouter:
         self.clock = clock
         self.sessions = {}
         self.next_number = 1
+        self.lock = RLock()
+        self.dashboard = None
 
     def event(self, event, session, **fields):
         active = {s.number: s.requests for s in self.sessions.values()}
@@ -48,6 +51,8 @@ class SessionRouter:
     def close(self, peer, event):
         session = self.sessions.pop(peer)
         self.event(event, session)
+        if self.dashboard is not None:
+            self.dashboard.closed(session.number)
         self.release(session.env)
 
     @staticmethod
@@ -71,6 +76,7 @@ class SessionRouter:
         env = None
         try:
             env = self.factory()
+            collector = self.dashboard.prepare(env) if self.dashboard is not None else None
             ok, error = env.init_simulation_env(init)
             if not ok:
                 self.release(env)
@@ -78,6 +84,8 @@ class SessionRouter:
             session = Session(env, self.next_number, np.random.get_state(), self.clock())
             self.next_number += 1
             self.sessions[peer] = session
+            if collector is not None:
+                self.dashboard.opened(session.number, init.scene_fname, env, collector)
             self.event("open", session, scene=init.scene_fname)
             return ack(True)
         except Exception as error:
@@ -92,8 +100,13 @@ class SessionRouter:
         np.random.set_state(session.rng_state)
         try:
             reply = message_pb2.Wrapper()
-            session.env.compute_cfr(request, reply)
+            started = self.clock()
+            samples = session.env.compute_cfr(request, reply)
             session.env.resource_limits.check(reply.ByteSize(), "reply_bytes")
+            if self.dashboard is not None:
+                session.env._dashboard.collector.note_csi_request(
+                    samples, self.clock() - started, sim_time_ns=request.time,
+                    meta=getattr(session.env, "_last_csi_meta", None), num_samples=samples)
             session.requests += 1
             if session.requests == 1:
                 self.event("first_cfr", session)
@@ -130,7 +143,8 @@ class SessionRouter:
     def serve(self, socket):
         """Keep the original REQ envelope and service GPU requests serially."""
         while True:
-            self.expire()
+            with self.lock:
+                self.expire()
             if not socket.poll(250, zmq.POLLIN):
                 continue
             frames = socket.recv_multipart()
@@ -138,14 +152,16 @@ class SessionRouter:
                 logging.warning("Ignoring invalid REQ envelope")
                 continue
             peer, delimiter, payload = frames
-            reply = self.dispatch(peer, payload)
+            with self.lock:
+                reply = self.dispatch(peer, payload)
             try:
                 socket.send_multipart([peer, delimiter, reply.SerializeToString()], zmq.DONTWAIT)
             except zmq.ZMQError as error:
                 if error.errno not in (zmq.EHOSTUNREACH, zmq.EAGAIN):
                     raise
-                if peer in self.sessions:
-                    self.close(peer, "undeliverable")
+                with self.lock:
+                    if peer in self.sessions:
+                        self.close(peer, "undeliverable")
 
 
 def main():
@@ -158,6 +174,8 @@ def main():
     rt.add_argument("--rt-fast", action="store_true")
     rt.add_argument("--rt-mode", type=int, choices=(1, 2, 3),
                     help="Use a numerical RT preset on servers with TGax patch 005")
+    parser.add_argument("--dashboard", action="store_true")
+    parser.add_argument("--dashboard-port", type=int, default=8080)
     args = parser.parse_args()
     if args.max_sessions < 1 or not 0 < args.idle_timeout < float("inf"):
         parser.error("session count and idle timeout must be positive and finite")
@@ -182,14 +200,23 @@ def main():
             socket.setsockopt(zmq.LINGER, 0)
             socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
             socket.bind(args.bind)
+            if args.dashboard:
+                if not hasattr(SionnaEnv, "set_rt_mode"):
+                    parser.error("--dashboard requires the TGax dashboard and RT-preset patches")
+                from tgax.dashboard.router import RouterDashboard
+                router.dashboard = RouterDashboard(router.lock, args.bind)
+                router.dashboard.start(args.dashboard_port)
             print(f"Sionna ROUTER ready at {args.bind}", flush=True)
             try:
                 router.serve(socket)
             except KeyboardInterrupt:
                 pass
             finally:
-                for peer in list(router.sessions):
-                    router.close(peer, "shutdown")
+                with router.lock:
+                    for peer in list(router.sessions):
+                        router.close(peer, "shutdown")
+                if router.dashboard is not None:
+                    router.dashboard.stop()
 
 
 if __name__ == "__main__":
