@@ -59,10 +59,10 @@ find_library(ZeroMQ_LIBRARY
 
 # protobuf lib
 set(protobuf_MODULE_COMPATIBLE TRUE)
-find_package(Protobuf CONFIG REQUIRED)
+find_package(Protobuf CONFIG QUIET)
 if(NOT Protobuf_FOUND)
-    message(STATUS "protobuf not found")
-    return()
+    # Ubuntu's libprotobuf-dev provides headers and libraries without a CMake config.
+    find_package(Protobuf MODULE REQUIRED)
 endif()
 
 set(proto_source_files model/message.proto)
@@ -165,14 +165,8 @@ build_lib(
         ${examples_as_tests_sources}
 )
 
-# need protobuf_generate func to generate messages
-check_function_exists(protobuf_generate protobuf_generate_exists)
-if(${protobuf_generate_exists})
-    message(STATUS "protobuf_generate command found")
-else()
-    message(STATUS "protobuf_generate command not found -> use a local copy from ${CMAKE_CURRENT_SOURCE_DIR}/protobuf-generate.cmake")
-    include(${CMAKE_CURRENT_SOURCE_DIR}/protobuf-generate.cmake)
-endif()
+# Use the same binding paths for both Protobuf discovery modes.
+include(${CMAKE_CURRENT_SOURCE_DIR}/protobuf-generate.cmake)
 
 # generate proto for cpp
 protobuf_generate(
