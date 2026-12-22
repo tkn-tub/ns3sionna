@@ -108,13 +108,15 @@ The model assumes perfect receiver CSI and ideal synchronization. The
 the SINR/PER calculation, and the limits of scheduling, feedback and
 sounding. [Detailed MIMO API examples](doc/context7.md)
 
-## TGax Residential S1
+## TGax evaluation scenarios
 
-The companion TGax project generates the Residential S1 scene and runs it
-against ns3sionna. Its S1 entry point supports SISO and 2×2 SU spatial
-multiplexing with fixed MCS. The guide covers the mini and full layouts,
-seeded station placement, YAML settings, and checks for received data and
-spatial stream counts. [Run the S1 scenario](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-s1-integration/docs/S1_ENTRYPOINT.md)
+The companion TGax project generates seeded deployments and couples the
+resulting ray-tracing scenes to ns-3. Its entry points support fixed-MCS
+SISO and 2×2 SU spatial multiplexing and export per-station throughput
+and the transmitted spatial stream counts.
+
+- [S1 Residential](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-done/docs/S1_ENTRYPOINT.md)
+- [S2 Enterprise, S3 Indoor Small BSS, S4 Outdoor Large BSS and S4a Outdoor/Residential](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage15-scenario-integration/docs/TGAX_SCENARIOS.md)
 
 ## Validation and citation
 
