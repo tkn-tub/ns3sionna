@@ -1,0 +1,195 @@
+"""Experimental shared Sionna endpoint for existing ZeroMQ REQ clients."""
+
+import argparse
+from dataclasses import dataclass
+import json
+import logging
+from pathlib import Path
+import time
+
+import numpy as np
+from google.protobuf.message import DecodeError
+import zmq
+
+from common import message_pb2
+
+
+@dataclass
+class Session:
+    env: object
+    number: int
+    rng_state: tuple
+    last_active: float
+    requests: int = 0
+
+
+def ack(success, error=""):
+    reply = message_pb2.Wrapper()
+    reply.sim_ack.no_error = success
+    reply.sim_ack.error_msg = error
+    return reply
+
+
+class SessionRouter:
+    def __init__(self, factory, *, max_sessions, idle_timeout, clock=time.monotonic):
+        self.factory = factory
+        self.max_sessions = max_sessions
+        self.idle_timeout = idle_timeout
+        self.clock = clock
+        self.sessions = {}
+        self.next_number = 1
+
+    def event(self, event, session, **fields):
+        active = {s.number: s.requests for s in self.sessions.values()}
+        record = dict(event=event, session=session.number, requests=session.requests,
+                      active=active, **fields)
+        print(f"session {json.dumps(record, sort_keys=True)}", flush=True)
+
+    def close(self, peer, event):
+        session = self.sessions.pop(peer)
+        self.event(event, session)
+        self.release(session.env)
+
+    @staticmethod
+    def release(env):
+        if hasattr(env, "scene"):
+            env.release()
+
+    def expire(self):
+        now = self.clock()
+        for peer, session in list(self.sessions.items()):
+            if now - session.last_active >= self.idle_timeout:
+                self.close(peer, "expired")
+
+    def initialize(self, peer, init):
+        if peer in self.sessions:
+            return ack(False, "Session is already initialized")
+        if len(self.sessions) >= self.max_sessions:
+            return ack(False, "Active session limit reached")
+
+        previous_rng = np.random.get_state()
+        env = self.factory()
+        try:
+            ok, error = env.init_simulation_env(init)
+            if not ok:
+                self.release(env)
+                return ack(False, error)
+            session = Session(env, self.next_number, np.random.get_state(), self.clock())
+            self.next_number += 1
+            self.sessions[peer] = session
+            self.event("open", session, scene=init.scene_fname)
+            return ack(True)
+        except Exception as error:
+            logging.exception("Session initialization failed")
+            self.release(env)
+            return ack(False, str(error))
+        finally:
+            np.random.set_state(previous_rng)
+
+    def channel(self, peer, session, request):
+        previous_rng = np.random.get_state()
+        np.random.set_state(session.rng_state)
+        try:
+            reply = message_pb2.Wrapper()
+            session.env.compute_cfr(request, reply)
+            session.env.resource_limits.check(reply.ByteSize(), "reply_bytes")
+            session.requests += 1
+            if session.requests == 1:
+                self.event("first_cfr", session)
+            return reply
+        except Exception as error:
+            logging.exception("Session channel request failed")
+            self.close(peer, "failed")
+            return ack(False, str(error))
+        finally:
+            session.rng_state = np.random.get_state()
+            session.last_active = self.clock()
+            np.random.set_state(previous_rng)
+
+    def dispatch(self, peer, payload):
+        request = message_pb2.Wrapper()
+        try:
+            request.ParseFromString(payload)
+        except DecodeError:
+            return ack(False, "Invalid protobuf request")
+        operation = request.WhichOneof("msg")
+        if operation == "sim_init_msg":
+            return self.initialize(peer, request.sim_init_msg)
+        if operation not in {"channel_state_request", "sim_close_request"}:
+            return ack(False, "Unsupported message")
+
+        session = self.sessions.get(peer)
+        if session is None:
+            return ack(False, "No active session; send SimInit first")
+        if operation == "sim_close_request":
+            self.close(peer, "close")
+            return ack(True)
+        return self.channel(peer, session, request.channel_state_request)
+
+    def serve(self, socket):
+        """Keep the original REQ envelope and service GPU requests serially."""
+        while True:
+            self.expire()
+            if not socket.poll(250, zmq.POLLIN):
+                continue
+            frames = socket.recv_multipart()
+            if len(frames) != 3 or frames[1] != b"":
+                logging.warning("Ignoring invalid REQ envelope")
+                continue
+            peer, delimiter, payload = frames
+            reply = self.dispatch(peer, payload)
+            try:
+                socket.send_multipart([peer, delimiter, reply.SerializeToString()], zmq.DONTWAIT)
+            except zmq.ZMQError as error:
+                if error.errno not in (zmq.EHOSTUNREACH, zmq.EAGAIN):
+                    raise
+                if peer in self.sessions:
+                    self.close(peer, "undeliverable")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bind", default="tcp://127.0.0.1:5556")
+    parser.add_argument("--model-folder", default=str(Path(__file__).with_name("models")))
+    parser.add_argument("--max-sessions", type=int, default=2)
+    parser.add_argument("--idle-timeout", type=float, default=300.0)
+    rt = parser.add_mutually_exclusive_group()
+    rt.add_argument("--rt-fast", action="store_true")
+    rt.add_argument("--rt-mode", type=int, choices=(1, 2, 3),
+                    help="Use a numerical RT preset on servers with TGax patch 005")
+    args = parser.parse_args()
+    if args.max_sessions < 1 or not 0 < args.idle_timeout < float("inf"):
+        parser.error("session count and idle timeout must be positive and finite")
+
+    from ns3sionna_server import SionnaEnv   # Imports Sionna before Mitsuba.
+    import mitsuba
+
+    if mitsuba.variant() != "cuda_ad_mono_polarized":
+        parser.error(f"CUDA ray tracing required, got {mitsuba.variant()}")
+    print(f"Mitsuba variant: {mitsuba.variant()}", flush=True)
+
+    options = dict(model_folder=args.model_folder, rt_fast=args.rt_fast,
+                   default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
+    if args.rt_mode is not None:
+        if not hasattr(SionnaEnv, "set_rt_mode"):
+            parser.error("--rt-mode requires the TGax RT-preset patches")
+        options["rt_mode"] = args.rt_mode
+    router = SessionRouter(lambda: SionnaEnv(**options), max_sessions=args.max_sessions,
+                           idle_timeout=args.idle_timeout)
+    with zmq.Context() as context:
+        with context.socket(zmq.ROUTER) as socket:
+            socket.setsockopt(zmq.LINGER, 0)
+            socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
+            socket.bind(args.bind)
+            print(f"Sionna ROUTER ready at {args.bind}", flush=True)
+            try:
+                router.serve(socket)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                for peer in list(router.sessions):
+                    router.close(peer, "shutdown")
+
+
+if __name__ == "__main__":
+    main()
