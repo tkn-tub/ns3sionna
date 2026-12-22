@@ -65,6 +65,8 @@ if(NOT Protobuf_FOUND)
     find_package(Protobuf MODULE REQUIRED)
 endif()
 
+find_package(Eigen3 CONFIG REQUIRED)
+
 set(proto_source_files model/message.proto)
 
 # Module sources and headers
@@ -164,6 +166,8 @@ build_lib(
         test/he-ul-mu-mimo-phy-adapter-test-suite.cc
         ${examples_as_tests_sources}
 )
+
+target_link_libraries(${libsionna-obj} PRIVATE Eigen3::Eigen)
 
 # Use the same binding paths for both Protobuf discovery modes.
 include(${CMAKE_CURRENT_SOURCE_DIR}/protobuf-generate.cmake)
