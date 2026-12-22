@@ -68,8 +68,9 @@ class SessionRouter:
             return ack(False, "Active session limit reached")
 
         previous_rng = np.random.get_state()
-        env = self.factory()
+        env = None
         try:
+            env = self.factory()
             ok, error = env.init_simulation_env(init)
             if not ok:
                 self.release(env)
