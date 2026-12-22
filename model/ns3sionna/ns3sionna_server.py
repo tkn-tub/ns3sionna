@@ -1075,7 +1075,7 @@ if __name__ == '__main__':
                             help="Positive inclusive channel resource limit")
     args = parser.parse_args()
 
-    print("ns3sionna v1.0")
+    print("ns3sionna 2.0")
     while True:
         print("Using config: model_folder=%s, single_run=%s, mode=%d, rt_fast=%s, rt_max_parallel_links=%d, est_csi=%r"
               % (args.model_folder, args.single_run, args.default_mode, args.rt_fast, args.rt_max_parallel_links, args.est_csi))
