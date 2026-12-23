@@ -3,9 +3,9 @@
 Vertrag der Phase-5-Werkzeuge für EESM-Kalibrierung, Kanalstudien, Cache und
 IPC, begrenzte Speicherung, Live-Skalierung, Provenienz und
 Reproduzierbarkeit. Der Text wurde am 19. November 2026 unverändert aus
-`ns3sionna_mimo_model.md` übernommen (dort früher Abschnitt 5.19); nur relative
+`mimo-model.md` übernommen (dort früher Abschnitt 5.19); nur relative
 Links wurden an den neuen Speicherort angepasst. Verweise auf andere
-Abschnitte beziehen sich auf das [Modelldokument](../ns3sionna_mimo_model.md).
+Abschnitte beziehen sich auf das [Modelldokument](mimo-model.md).
 Ergebnisse und Gültigkeitsgrenzen stehen im
 [Protokoll](mimo-entwicklung-und-validierung.md#713-phase-5-ergebnisse-und-verbleibende-grenzen).
 

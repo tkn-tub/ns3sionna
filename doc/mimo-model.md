@@ -7,12 +7,12 @@ Dieses Dokument beschreibt den **aktuellen** Modellvertrag: Datenfluss,
 Gleichungen, API, Prüfumfang, Grenzen und Ausführung. Datierte Zwischenstände
 stehen nicht mehr hier, sondern in den folgenden Dokumenten:
 
-- [Entwicklungs- und Validierungsprotokoll](doc/mimo-entwicklung-und-validierung.md):
+- [Entwicklungs- und Validierungsprotokoll](mimo-entwicklung-und-validierung.md):
   Entwicklungsplan der Phasen 0–5 mit Abnahmekriterien und Erfüllungsvermerken
   sowie alle datierten Validierungsläufe (die früheren Abschnitte 3 und 7).
-- [Phase-5-Messvertrag](doc/phase5-messvertrag.md): Kalibrier-, Studien-,
+- [Phase-5-Messvertrag](phase5-messvertrag.md): Kalibrier-, Studien-,
   Cache-/IPC- und Reproduzierbarkeitswerkzeuge (der frühere Abschnitt 5.19).
-- [MU-MIMO-Verbesserungsplan](doc/mu-mimo-improvement-plan-2026-11-19.md):
+- [MU-MIMO-Verbesserungsplan](mu-mimo-improvement-plan-2026-11-19.md):
   Phase 6; die Teilphasen 6.1 bis 6.9 sind abgeschlossen, 6.10 und 6.11
   geplant.
 
@@ -131,7 +131,7 @@ Small-Scale-Fading und der skalare Wideband-Verlust bestimmt die Referenz-SNR.
 | 6 | MU-MIMO-Realismus und faire SU/MU-Vergleiche | 6.1–6.9 abgeschlossen; 6.10–6.11 geplant, siehe Verbesserungsplan |
 
 Abnahmekriterien und Belege je Unterphase stehen im
-[Protokoll](doc/mimo-entwicklung-und-validierung.md).
+[Protokoll](mimo-entwicklung-und-validierung.md).
 
 ## 4. Datenmodell und IPC-Vertrag
 
@@ -1857,7 +1857,7 @@ SINR und PER bleiben zusätzlich vollständig im Gruppenergebnis erhalten.
 
 Der vollständige Vertrag der Phase-5-Werkzeuge (EESM-Kalibrierung,
 Kanalstudien, Cache/IPC, R1–R5, Provenienz) steht in
-[doc/phase5-messvertrag.md](doc/phase5-messvertrag.md). Für das Modell gilt:
+[doc/phase5-messvertrag.md](phase5-messvertrag.md). Für das Modell gilt:
 Die AWGN-Korrektur $\delta_c$ und das Beta des kalibrierten Piloten werden nur
 bei exakt passendem `HeAwgnCalibrationKey` (MCS, BCC/LDPC, Bytezahl, NSS,
 RX-Antennen, Kanalbreite, GI) und nur im EESM-Modus angewendet. Sonst bleibt der
@@ -3004,7 +3004,7 @@ Verdrahtung (konstantes Spectrummodell vor dem Adapter) empfing die PHY in allen
 ## 7. Validierung
 
 Datierte Läufe, Messwerte und Abnahmebelege stehen im
-[Entwicklungs- und Validierungsprotokoll](doc/mimo-entwicklung-und-validierung.md)
+[Entwicklungs- und Validierungsprotokoll](mimo-entwicklung-und-validierung.md)
 (Abschnitte 7.1–7.31). Hier steht der dauerhaft gültige Prüfumfang.
 
 | Suite oder Prüfung | Inhalt |
@@ -3222,7 +3222,7 @@ stehen im Protokoll, Abschnitt 7.20.
 ### 8.1 Nächste Schritte
 
 Die oben genannten Grenzen mit dem größten Einfluss auf MU-Ergebnisse sind im
-[Verbesserungsplan](doc/mu-mimo-improvement-plan-2026-11-19.md) als Phase 6
+[Verbesserungsplan](mu-mimo-improvement-plan-2026-11-19.md) als Phase 6
 eingeplant. Abgeschlossen sind 6.1 (PHY-Wirkung des MU-Beispiels und
 PER-Konsistenzprüfung, Abschnitt 7.1), 6.2 (standardkonformer MU-TxVector),
 6.3 (Scheduler als ns-3-Objekt mit Standardprovider), 6.4 (gleiche
@@ -3344,7 +3344,7 @@ Wiederholungen benötigen neue Ordner und sind nicht die feste volle Abnahme.
 Server-/Native-Logs und Protokolldaten werden auch bei Fehlern erhalten.
 Den ausgegebenen Bundleindexhash extern aufbewahren und die verschobene Kopie
 mit `experiment_bundle.py verify` gegen diesen Hash prüfen. Messgrenzen und
-Rohdatenschemata stehen im [R4-Vertrag](doc/r4-live-scaling.md).
+Rohdatenschemata stehen im [R4-Vertrag](r4-live-scaling.md).
 
 R5-Physikalische-Alterungsabnahme im vorhandenen CPU-Environment:
 
@@ -3361,7 +3361,7 @@ R5-Physikalische-Alterungsabnahme im vorhandenen CPU-Environment:
 Andere Samples/Wiederholungen benötigen neue Ordner und sind keine feste Abnahme.
 `--validate-export --binary=<nativer-Pfad>` führt zusätzlich native Paarreplays aus.
 Den Bundleindexhash separat behalten und die verschobene Kopie mit `verify` prüfen.
-Der [R5-Vertrag](doc/r5-physical-aging.md) erklärt die zwei physikalischen Modelle.
+Der [R5-Vertrag](r5-physical-aging.md) erklärt die zwei physikalischen Modelle.
 
 Allgemeinen BER-Vergleich ausführen:
 
@@ -3371,7 +3371,7 @@ Allgemeinen BER-Vergleich ausführen:
 
 PDF neu erzeugen, im Verzeichnis `contrib/sionna`:
 
-    pandoc -f markdown+tex_math_single_backslash ns3sionna_mimo_model.md \
+    pandoc -f markdown+tex_math_single_backslash doc/mimo-model.md \
       -o ns3sionna_mimo_model.pdf --pdf-engine=xelatex
 
 Ohne Pandoc und XeLaTeX erzeugt `tools/render_model_pdf.py` eine einfache

@@ -125,7 +125,7 @@ fixed grouping requires the complete configured group. Native SU handles fallbac
 mu_summary.csv records full-group, total MU and HE-SU counts in the measurement
 window; mu_group_sizes.csv reports actual group sizes. Throughput includes both.
 Use --PrintHelp for C++ flags without building or starting a server.
-See performance-sionna-mumimo-monolith.md and ns3sionna_mimo_model.md.
+See performance-sionna-mumimo-monolith.md and doc/mimo-model.md.
 HELP
     exit 0
 fi

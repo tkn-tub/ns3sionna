@@ -2,7 +2,7 @@
 
 Baseline: `cc308a9` on `feature/su-mimo-minimal` plus the working tree of
 19 November 2026. Source: the review of 19 November 2026, recorded in the model
-document (`ns3sionna_mimo_model.md`, section 7 "Offener Befund" and section 8).
+document (`mimo-model.md`, section 7 "Offener Befund" and section 8).
 Implementer: Claude, following the workspace rules in `README.md`.
 
 ## Goal
@@ -29,7 +29,7 @@ These follow the workspace `README.md`:
   edits have stabilized. Build and test runs may be delegated to cheaper
   subagents with a short brief (paths, requirements, acceptance criteria). No
   parallel test runs on the shared tree.
-- `ns3sionna_mimo_model.md` (German, with formulas) is updated to the new state.
+- `mimo-model.md` (German, with formulas) is updated to the new state.
   Dated evidence goes into `doc/mimo-entwicklung-und-validierung.md`. The PDF is
   rendered exactly once after the final documentation edit of the subphase and
   validated (page count, headings present, no renderer errors).

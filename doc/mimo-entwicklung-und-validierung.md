@@ -3,12 +3,12 @@
 Dieses Protokoll enthält den Entwicklungsplan der Phasen 0–5 mit den vorab
 festgelegten Abnahmekriterien und Erfüllungsvermerken sowie alle datierten
 Validierungsläufe. Der Text wurde am 19. November 2026 unverändert aus
-`ns3sionna_mimo_model.md` übernommen (dort früher Abschnitte 3 und 7); nur
+`mimo-model.md` übernommen (dort früher Abschnitte 3 und 7); nur
 relative Links wurden an den neuen Speicherort angepasst. Die Abschnittsnummern
 3 und 7.x bleiben erhalten, damit bestehende Verweise eindeutig bleiben.
 
 Aussagen beschreiben den Stand zum jeweils genannten Datum. Der aktuelle
-Modellvertrag steht im [Modelldokument](../ns3sionna_mimo_model.md); Verweise
+Modellvertrag steht im [Modelldokument](mimo-model.md); Verweise
 auf die Abschnitte 4–6 und 9 beziehen sich auf dieses Dokument, Verweise auf
 Abschnitt 5.19 auf den [Phase-5-Messvertrag](phase5-messvertrag.md).
 

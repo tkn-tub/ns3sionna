@@ -114,7 +114,7 @@ supplies the native scheduler's current-CSI and transmission snapshots. There
 are no deterministic synthetic channel matrices or new precoding equations.
 The cache's distant-link shortcut is disabled so MU always receives real CFRs.
 
-The model contract is [ns3sionna_mimo_model.md](../ns3sionna_mimo_model.md),
+The model contract is [mimo-model.md](../doc/mimo-model.md),
 especially its MU installation and general BER sections (5.20 and 6.2).
 Sionna supplies the normalized 768-bin 1xN CFR and separate scalar loss;
 ns-3 computes ZF/RZF, spatial interference, SINR and the per-user

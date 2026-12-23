@@ -42,7 +42,7 @@ and implementation directories. Context7 indexes documentation and
 the code examples embedded in it; merely including a C++ header directory does
 not provide complete API documentation. Context7 currently skips pages whose
 prose is mainly outside English, so this page is an English entry point for
-the German [full MIMO model](../ns3sionna_mimo_model.md). It is not a complete
+the German [full MIMO model](mimo-model.md). It is not a complete
 translation of that model.
 
 Configuration and parsing behavior are described in

@@ -19,7 +19,7 @@
   ],
   "excludeFiles": [
     "AGENTS.md",
-    "ns3sionna_mimo_model.md",
+    "doc/mimo-model.md",
     "doc/mimo-entwicklung-und-validierung.md",
     "doc/mu-mimo-improvement-plan-2026-11-19.md"
   ],

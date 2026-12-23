@@ -75,7 +75,7 @@ def render(source_path: Path, output_path: Path) -> None:
     metadata = {
         "Title": "ns3sionna MIMO-Abstraktionsmodell",
         "Author": "ns3sionna MIMO project",
-        "Subject": "Generated from ns3sionna_mimo_model.md",
+        "Subject": "Generated from doc/mimo-model.md",
     }
 
     with PdfPages(output_path, metadata=metadata) as pdf:

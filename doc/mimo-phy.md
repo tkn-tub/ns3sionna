@@ -2,7 +2,7 @@
 
 This reference describes how ns3sionna 2.0 turns a ray-traced channel into
 an IEEE 802.11ax packet reception. See the [live tutorial](tutorial.md) for
-run commands and the [complete model specification](../ns3sionna_mimo_model.md)
+run commands and the [complete model specification](mimo-model.md)
 for full derivations, equations and historical validation.
 
 ## Data path
@@ -42,7 +42,7 @@ retain the 1×1 interpretation. Explicit dimensions count ports and
 include the polarization factor.
 
 Wideband loss enters the link budget once. Stream power allocation
-operates on the normalized channel. [Wire contract and normalization](../ns3sionna_mimo_model.md#4-datenmodell-und-ipc-vertrag)
+operates on the normalized channel. [Wire contract and normalization](mimo-model.md#4-datenmodell-und-ipc-vertrag)
 
 ## Single-user spatial processing
 
@@ -75,7 +75,7 @@ per-tone SNR.
 | MRT | One stream over a MISO link with current, perfect CSI |
 | SVD | Equal power with supported quantization and aging options. Spatial water-filling uses current, unquantized CSI. |
 
-[Precoding and detector derivations](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
+[Precoding and detector derivations](mimo-model.md#5-numerisches-modell-und-phy-kopplung)
 
 ## From stream SINR to packet reception
 
@@ -107,7 +107,7 @@ once.
 
 The 1×1 HE default maps the per-tone PSD within the reception chunks
 through a BER wrapper. `LEGACY_SISO` selects the original scalar path.
-[Effective-SINR mapping and PHY coupling](../ns3sionna_mimo_model.md#5-numerisches-modell-und-phy-kopplung)
+[Effective-SINR mapping and PHY coupling](mimo-model.md#5-numerisches-modell-und-phy-kopplung)
 
 ## Multi-user processing
 
@@ -134,7 +134,7 @@ The analytical link model and HE-TB receive adapter support joint ZF or
 MMSE detection across simultaneous participants. The synthetic example
 demonstrates an explicitly arranged trigger exchange. The public helper
 installs the downlink scheduler. Configure uplink triggers separately.
-[Scheduler and helper API](../ns3sionna_mimo_model.md#6-high-level-api)
+[Scheduler and helper API](mimo-model.md#6-high-level-api)
 
 ## Configuration and model limits
 
@@ -153,7 +153,7 @@ the configuration before applying it.
 | Sounding | Airtime and CSI age, with no modeled NDPA/NDP or MAC feedback-frame exchange |
 | Wi-Fi generation | Supported HE data paths. EHT data PPDUs are outside the supported Wi-Fi PHY scope. |
 
-[Complete assumptions and limitations](../ns3sionna_mimo_model.md#8-bekannte-grenzen)
+[Complete assumptions and limitations](mimo-model.md#8-bekannte-grenzen)
 
 ## Verification and example code
 

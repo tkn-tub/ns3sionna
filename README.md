@@ -134,7 +134,7 @@ deployments are outside this repository.
 
 - [CPU regression and provenance workflow](doc/provenance-cpu-increment.md)
 - [CPU/CUDA backend comparison](doc/r6-backend-completion.md)
-- [Complete model specification and derivations](ns3sionna_mimo_model.md)
+- [Complete model specification and derivations](doc/mimo-model.md)
 - [Example source and launchers](examples)
 
 Please cite [*Ns3 meets Sionna: Using Realistic Channels in Network

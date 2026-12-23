@@ -13,7 +13,7 @@ Sionna RT → path loss + delay + normalized H[k]
           → mean uncoded BER or EESM → error model / PER → SpectrumWifiPhy
 ```
 
-This is a packet-level abstraction, without waveform demodulation. PER calibration is validated only for HE MCS 0/BCC/32-byte/1x1; EHT PER and broader profiles remain open. The sections below detail the SU path; current MU behavior and validation are documented in [the model](../ns3sionna_mimo_model.md).
+This is a packet-level abstraction, without waveform demodulation. PER calibration is validated only for HE MCS 0/BCC/32-byte/1x1; EHT PER and broader profiles remain open. The sections below detail the SU path; current MU behavior and validation are documented in [the model](mimo-model.md).
 
 ## 1. Meaning of the tensor dimensions
 
