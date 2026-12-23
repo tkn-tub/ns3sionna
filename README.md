@@ -85,6 +85,22 @@ The [live tutorial](doc/tutorial.md) builds on this example and runs SISO,
 covers the scheduler, experiment options and the optional external
 apartment scene.
 
+### Share a server across ns-3 processes
+
+The experimental ROUTER entry point gives each connected client its
+own scene, antenna configuration, mobility and random state. Start it
+from the module's `model/ns3sionna` directory:
+
+```bash
+python -u ns3sionna_router.py --bind tcp://127.0.0.1:5556 --rt-fast
+```
+
+Pass `--serverUrl=tcp://127.0.0.1:5556` to each live example that exposes
+`serverUrl`, such as `example-sumimo-sionna.sh`.
+The shared endpoint handles one ray-tracing request at a time.
+The [TGax dashboard guide](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage17-done/docs/ROUTER_DASHBOARD.md)
+describes the optional patched dashboard and its session selector.
+
 ## MIMO PHY abstraction
 
 Sionna RT computes propagation delay, wideband path loss and complex
@@ -116,7 +132,7 @@ SISO and 2×2 SU spatial multiplexing and export per-station throughput
 and the transmitted spatial stream counts.
 
 - [S1 Residential](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage14-done/docs/S1_ENTRYPOINT.md)
-- [S2 Enterprise, S3 Indoor Small BSS, S4 Outdoor Large BSS and S4a Outdoor/Residential](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage15-scenario-integration/docs/TGAX_SCENARIOS.md)
+- [S2 Enterprise, S3 Indoor Small BSS, S4 Outdoor Large BSS and S4a Outdoor/Residential](https://git.tu-berlin.de/azubow/tgax-sim/-/blob/stage15-done/docs/TGAX_SCENARIOS.md)
 
 ## Validation and citation
 
