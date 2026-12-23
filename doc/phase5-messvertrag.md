@@ -227,7 +227,7 @@ Versionen/ungültige Tupel scheitern. Sidecars erfassen Tupel und effektive Seed
 
 `experiment_bundle.py` kopiert Konfigurationen, notwendige Szenen-/Mesh-/Material-
 und Laufinputs sowie Ergebnisse/Logs unverändert. Der externe
-[Artefaktkatalog](../experiments/r1/catalog.json) hält den vertrauenswürdigen Indexhash
+[Artefaktkatalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r1/catalog.json) hält den vertrauenswürdigen Indexhash
 und relative lokale Zugriffspfade; ein gehosteter Download wird nicht behauptet.
 Verifikation prüft das vollständige Inventar, relative Pfade, Referenzabschluss
 und Rohbinär-/LF-Texthashes. Historische Messzeitpunkt-Quellhashes bleiben erhalten;

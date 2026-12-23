@@ -179,7 +179,7 @@ than relaxing channel, numerical or backend acceptance. The original isolated
 exact-lock workflow below remains available for provisioned CI.
 
 Copy the prepared `experiments/r6/r6-gpu-input.tar.gz` to the GPU machine. Keep
-the trusted index SHA-256 from `experiments/r6/catalog.json` separately. The
+the trusted index SHA-256 from [`experiments/r6/catalog.json`](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r6/catalog.json) separately. The
 archive contains `bundle/`, `run_r6_gpu.sh`, and `INDEX_SHA256.txt` for convenient
 comparison with that catalog. It captures this implementation and local source
 changes; cloning the upstream ns-3 tree alone is insufficient.

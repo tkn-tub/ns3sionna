@@ -2,7 +2,7 @@
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "ns3sionna MIMO",
   "description": "Ray-traced Sionna channels for ns-3.40 Wi-Fi, with SU-MIMO, beamforming, MU-MIMO and reproducible validation.",
-  "branch": "feature/su-mimo-minimal",
+  "branch": "main",
   "folders": [],
   "excludeFolders": [
     "data",
@@ -20,12 +20,11 @@
   "excludeFiles": [
     "AGENTS.md",
     "ns3sionna_mimo_model.md",
-    "ns3sionna_mimo_model.pdf",
     "doc/mimo-entwicklung-und-validierung.md",
     "doc/mu-mimo-improvement-plan-2026-11-19.md"
   ],
   "rules": [
-    "Use the MIMO fork and feature/su-mimo-minimal branch; upstream ns3sionna documentation may describe only the legacy scalar channel.",
+    "Use the official tkn-tub/ns3sionna repository and check examples against the target release.",
     "Target this project's modified ns-3.40 and pinned Sionna 2.2.0 / Sionna RT 2.2.0 environment; do not substitute newer APIs.",
     "Sionna exports channels; ns-3 computes MIMO precoding, detection, SINR and packet outcomes.",
     "CFR coefficients are serialized in [subcarrier, rx, tx] order, with tx varying fastest.",

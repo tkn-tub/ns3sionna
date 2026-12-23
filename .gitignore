@@ -8,22 +8,11 @@
 # Phase 5.2.5 raw channels, measurements, plots and validation logs stay local.
 /data/phase5_2_csi_aging/
 
-# Portable R1 payloads stay local; their trusted catalog is versioned.
-/experiments/r1/*
-!/experiments/r1/catalog.json
-
-# R3 storage measurements remain local; retain their trusted artifact catalog.
-/experiments/r3/*
-!/experiments/r3/catalog.json
-
-# R4 live RT/PHY records stay local; the trusted catalog is versioned.
-/experiments/r4/*
-!/experiments/r4/catalog.json
-
-# R5 physical channels and portable payloads remain local.
-/experiments/r5/*
-!/experiments/r5/catalog.json
-
-# R6 backend traces, sources and portable payloads stay local.
-/experiments/r6/*
-!/experiments/r6/catalog.json
+# Generated outputs and local editor metadata.
+/results/
+/examples/plots/
+/examples/result_mimo/
+/experiments/
+.DS_Store
+.idea/
+/ns3sionna_mimo_model.pdf

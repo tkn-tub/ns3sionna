@@ -125,7 +125,7 @@ passed and two optional older export checks skipped. All 20 new R4 tests ran,
 including the three complete live-export audits. The native target is included
 in the CPU CI build; hosted CI and CUDA were not executed here.
 
-The [catalog](../experiments/r4/catalog.json) records the complete relocated
+The [catalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r4/catalog.json) records the complete relocated
 bundle and external trusted index identity, sealed live records, derived report,
 build/regression/verification logs and preserved earlier diagnostics. Bundle
 verification does not claim a new portable R4 replay or a full GPU reproduction

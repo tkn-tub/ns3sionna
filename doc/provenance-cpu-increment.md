@@ -90,7 +90,7 @@ inputs; missing or incompatible inputs fail (supply recovered bytes with `--inpu
 Recorded configuration/channel and raw measurement identities are checked without
 replacing historical source hashes. `index.json` contains only relative payload
 locators and the complete hash inventory. Keep its printed raw SHA-256 outside
-the bundle: [the trusted catalog](../experiments/r1/catalog.json) records local
+the bundle: [the trusted catalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r1/catalog.json) records local
 artifact access. It claims no hosted download. Copy the entire bundle directory
 and retain the catalog separately; original host paths remain descriptive only.
 
@@ -228,7 +228,7 @@ Seven native suites (60 cases) and 122 Python tests passed sequentially
 passed. The relocated 39-file bundle verified from /tmp using system Python;
 a fresh native CPU storage run reproduced all deterministic result fields.
 
-The [R3 catalog](../experiments/r3/catalog.json) retains the trusted index hash
+The [R3 catalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r3/catalog.json) retains the trusted index hash
 and local relative paths. Existing Run status/validation separation and raw/LF
 hash conventions are unchanged. New measurements stay local; historical hashes
 and R1/R2 are preserved. Commands and byte-accounting exclusions are in the

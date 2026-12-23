@@ -1383,7 +1383,7 @@ bestehenden nativen Conda-CPU-Environment abgeschlossen:
   122 Python-Tests, davon 120 bestanden und zwei optionale Exporttests ausgelassen.
 
 Neue Pläne, Rohantworten, CSVs, Logs und Eingangsbytes sind lokal im
-[R3-Artefaktkatalog](../experiments/r3/catalog.json) mit externem Indexhash
+[R3-Artefaktkatalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r3/catalog.json) mit externem Indexhash
 zugänglich. Das verschobene 39-Dateien-Paket verifiziert vollständig; ein neuer nativer
 CPU-Lauf reproduziert alle deterministischen Speicher-/Trajektorienfelder exakt. Historische
 Messhashes und R1/R2 bleiben unverändert. R3 besitzt keine Live-RT/PHY-Latenz-,
@@ -1452,7 +1452,7 @@ Wirkung des bestehenden Caches auf diesem Host, kein universelles Latenzziel.
 Vierempfänger-/2x2-/40-MHz-/Tiefe-1-Fall von ungefähr 207 auf 1056 ms ungecacht.
 Dies ist ein Kostenvergleich und keine zusätzliche Samplekonvergenzfreigabe.
 
-Der [R4-Artefaktkatalog](../experiments/r4/catalog.json) hält das vollständige
+Der [R4-Artefaktkatalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r4/catalog.json) hält das vollständige
 lokale Bundle, dessen externen Indexhash, Plan, Rohdaten, Laufstatus,
 Nachprüfungen und die Auswertungs-/Regressionslogs fest. Das Bundle wurde nach
 Verschiebung mit seinem externen Hash geprüft; Messzeitpunkt-Quellidentitäten
@@ -1575,7 +1575,7 @@ Exportabnahme und absichtlich fehlender Pfade, geänderter Konfiguration/Policy
 und veränderter/regehashter nativer SINR-Daten. Alte SU-/analytische Alterungs-
 und MU-Verträge bleiben durch ihre bestehenden Tests abgedeckt.
 
-Der [R5-Artefaktkatalog](../experiments/r5/catalog.json) enthält das lokale
+Der [R5-Artefaktkatalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r5/catalog.json) enthält das lokale
 vollständige 574-Dateien-Bundle, seinen externen Indexhash, Rohdaten, Plan,
 Quell-/Laufidentitäten und Prüfprotokolle. Die verschobene Kopie verifiziert
 vollständig. Das ist Integritätsprüfung, kein neuer portabler Live-RT-Replay.
@@ -1698,7 +1698,7 @@ CPU-Replays, wissenschaftlicher Negativfälle, manipulierten Exporte,
 Timeout-/Fehlerartefakte und sicherer Remote-Bundleextraktion. Gemessene
 Initialisierung 2,43–7,51 ms, CFR 658,62–767,89 ms und nativer Subprozess
 31,25–36,55 ms sind rein deskriptiv. Die lokale CUDA-Probe schlug auf dem
-CPU-Rechner explizit fehl. Der [R6-Katalog](../experiments/r6/catalog.json)
+CPU-Rechner explizit fehl. Der [R6-Katalog](https://github.com/tkn-tub/ns3sionna/blob/v2.0.0/experiments/r6/catalog.json)
 identifiziert Messungen, verschobenes Bundle, Transferarchiv, Audits und die
 genau einmal nach dieser finalen Dokumentationsänderung erzeugte PDF.
 

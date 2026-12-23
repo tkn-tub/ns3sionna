@@ -5,7 +5,7 @@ assistants through MCP (Model Context Protocol). It supports development of
 ns3sionna; the simulation itself does not need to call Context7.
 
 There are two independent steps: connect the assistant to Context7, and index
-the documentation for the fork containing the MIMO implementation.
+the documentation for ns3sionna.
 
 ## Connect the coding assistant
 
@@ -27,34 +27,18 @@ documentation queries work; verify with a query after authentication.
 See the [Context7 Codex guide](https://context7.com/docs/clients/codex) and
 [official OpenAI MCP documentation](https://developers.openai.com/codex/mcp).
 
-## Index this MIMO fork
+## Index ns3sionna
 
-The Git repository root is `contrib/sionna`, not the enclosing ns-3 tree.
-The public MIMO fork is
-[`janzabel-tub/ns3sionna-research`](https://github.com/janzabel-tub/ns3sionna-research).
-Its default branch is `main`; the maintained MIMO branch is
-`feature/su-mimo-minimal`, including the validated Sionna 2.2.0 update from
-`Sionna220`.
-Do not submit the upstream repository expecting it to contain this fork's
-changes.
+Use the [official ns3sionna repository](https://github.com/tkn-tub/ns3sionna)
+on `main`. In an ns-3 source tree, the repository root is `contrib/sionna`.
 
-1. Commit and push the documentation and `context7.json` to the intended
-   repository. Context7 cannot read local files or unpushed commits.
-2. For a public repository, submit its URL at
-   [Add Library](https://context7.com/add-library). Make `context7.json`
-   available on the default branch so Context7 can discover the configuration;
-   its `branch` field selects `feature/su-mimo-minimal` for parsing.
-3. For a private repository, use your Context7 teamspace's **Sources** tab,
-   select GitHub, authorize repository access, and submit the source. Context7
-   currently requires a Pro or Enterprise plan for
-   [private sources](https://context7.com/docs/howto/private-sources).
-4. Wait for indexing, copy the actual library ID, and test a MIMO query. For
-   the public fork above, the expected ID is
-   `/janzabel-tub/ns3sionna-research`; private-source IDs may differ.
-5. Refresh the source after publishing significant documentation changes.
+1. Make the documentation and `context7.json` available on `main`.
+2. Submit the repository URL at [Add Library](https://context7.com/add-library).
+3. After indexing, use the library ID returned by Context7 and test a MIMO
+   query. Check the result against the version in your checkout.
 
-The root `context7.json` selects the MIMO branch and excludes measurement
-artifacts and implementation directories. Context7 indexes documentation and
+The root `context7.json` selects `main` and excludes measurement artifacts
+and implementation directories. Context7 indexes documentation and
 the code examples embedded in it; merely including a C++ header directory does
 not provide complete API documentation. Context7 currently skips pages whose
 prose is mainly outside English, so this page is an English entry point for
@@ -133,7 +117,7 @@ After indexing, replace `LIBRARY_ID` with the returned ID:
 
 ```text
 Use Context7 with LIBRARY_ID to configure a 2x2 SU-MIMO link on the
-feature/su-mimo-minimal branch, using ns-3.40 and Sionna 2.2.0. Check the example against
+public ns3sionna 2.0 release, using ns-3.40 and Sionna 2.2.0. Check the example against
 the local SionnaMimoHelper header.
 
 Use Context7 with LIBRARY_ID to explain CFR serialization order and the

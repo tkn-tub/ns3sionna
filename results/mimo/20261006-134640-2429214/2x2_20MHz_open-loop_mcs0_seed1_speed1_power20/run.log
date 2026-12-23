@@ -1,7 +1,0 @@
-Env: apartment/apartment.xml
-ns3sionna configured with fc= 5180MHz, B=60MHz, FFT=768, Evo model:position, FixedTc=0ms
-ns3sionna configured for mode: 1, submode: 1
-ns3sionna: trying to connect to sionna via tcp://localhost:5555
-ns3sionna: connection ... OK
-pairs=2 antennas=2 streams=2 precoding=open-loop channel_width_mhz=20 total_mean_goodput_mbps=25.3799 output="/home/ccs-lab/jan.zabel/ns-allinone-3.40/ns-3.40/results/mimo/20261006-134640-2429214/2x2_20MHz_open-loop_mcs0_seed1_speed1_power20"
-ns3sionna socket closed
