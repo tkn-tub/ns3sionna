@@ -170,3 +170,10 @@ build_lib_example(
     LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libinternet} ${libapplications}
                       ${libmobility} ${libpropagation} ${libspectrum}
 )
+
+build_lib_example(
+    NAME ns3sionna-tgax-wifi-sim
+    SOURCE_FILES tgax/tgax/ns3/tgax_wifi_sim.cc
+    LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libinternet} ${libapplications}
+                      ${libmobility} ${libpropagation} ${libspectrum}
+)

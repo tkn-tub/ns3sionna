@@ -127,8 +127,8 @@ sounding. [Detailed MIMO API examples](doc/context7.md)
 TGax evaluation scenarios include S1 Residential, S2 Enterprise, S3 Indoor
 Small BSS, S4 Outdoor Large BSS, and S4a Outdoor/Residential. The
 [public tutorial](doc/tutorial.md) walks through SISO and SU-MIMO using the
-bundled `simple_room` scene. The scenario generators and launchers for those TGax
-deployments are outside this repository.
+bundled `simple_room` scene. Run the [TGax S1 Residential example](examples/tgax/README.md)
+for a generated multi-BSS scene in SISO or 2×2 SU-MIMO mode.
 
 ## Validation and citation
 

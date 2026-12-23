@@ -1,0 +1,94 @@
+# S1 Residential — IEEE 802.11ax TGax evaluation scenario (priority 1).
+# Schema: every parameter is a mapping {value, unit, source, status}.
+#   status: verified (primary doc in hand) | unverified (secondary summary only) | assumption
+# Primary sources retrieved 2026-12-18 from the public IEEE mentor portal; plain-text
+# extracts in spec/ieee/ (see spec/ieee/README.md for URLs + provenance):
+#   [0980] = IEEE 802.11-14/0980r16 "TGax Simulation Scenarios"
+#   [0571] = IEEE 802.11-14/0571r12 "TGax Evaluation Methodology"
+# Bracket convention [0980, "Notes on this version"]: values in [] are defaults for
+# calibration; unbracketed values are mandatory for performance evaluation.
+# Option choices (band, N, MCS, traffic, antennas) were decided by the human on
+# 2026-12-18 — see docs/DECISIONS.md.
+scenario: s1_residential
+
+geometry:
+  floors:               {value: 5,           unit: "-", source: "[0980] '1 - Residential Scenario' Topology: '5 floors, 3 m height in each floor'", status: verified}
+  apartments_grid:      {value: [2, 10],     unit: "-", source: "[0980] '1 - Residential Scenario' Topology: '2x10 apartments in each floor'; convention: [rows along +y, cols along +x] (axis assignment is a free convention; grid values are from the doc)", status: verified}
+  apartment_size_m:     {value: [10, 10, 3], unit: m, source: "[0980] '1 - Residential Scenario' Topology: 'Apartment size: 10m x 10m x 3m'", status: verified}
+  wall_thickness_m:     {value: 0.1,         unit: m, source: "geometry construction parameter, no IEEE value exists ([0980] models walls as a 5 dB pathloss term, not geometry); 0.1 m = typical interior partition thickness; used for the RT room shells and node floor offset; assumption A4 (docs/ASSUMPTIONS.md)", status: assumption}
+  mini:                 # development smoke variant (1 floor, 2x2 = 4 apartments); not an IEEE parameter, assumption A5
+    floors:             {value: 1,    unit: "-", source: "Stage-2 dev smoke variant (tests/stage2 expects 1 floor / 4 apartments); not an IEEE parameter; assumption A5 (docs/ASSUMPTIONS.md)", status: assumption}
+    apartments_grid:    {value: [2, 2], unit: "-", source: "Stage-2 dev smoke variant (tests/stage2 expects 4 apartments); not an IEEE parameter; assumption A5 (docs/ASSUMPTIONS.md)", status: assumption}
+
+propagation:
+  wall_loss_db:         {value: 5, unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: pathloss term '+ 5*W' (W = walls traversed in x + y directions)", status: verified}
+  floor_loss_formula:   {value: "18.3 * F ** ((F + 2) / (F + 1) - 0.46)", unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: pathloss term '18.3*F^((F+2)/(F+1)-0.46)', F = number of floors traversed", status: verified}
+  shadowing_std_db:     {value: 5, unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: 'Log-normal with 5 dB standard deviation, iid across all links'", status: verified}
+
+calibration:            # Stage-3 RT calibration parameters (docs/CALIBRATION.md)
+  wall_material:        {value: "plasterboard", unit: "-", source: "ITU-R P.2040-4 material type (installed sionna.rt ITU_MATERIALS_PROPERTIES, verified 2026-12-18); [0980] S1 lumps all interior walls into one 5 dB term '+ 5*W', so one homogeneous interior material is the faithful RT abstraction; assumption A6 (docs/ASSUMPTIONS.md)", status: assumption}
+  floor_material:       {value: "concrete", unit: "-", source: "ITU-R P.2040-4 material type (installed sionna.rt ITU_MATERIALS_PROPERTIES, verified 2026-12-18); structural floor slabs of the floor-penetration calibration scene; assumption A7 (docs/ASSUMPTIONS.md)", status: assumption}
+  floor_slab_thickness_m: {value: 0.1, unit: m, source: "same value as geometry.wall_thickness_m (assumption A4); matches ITU-R P.2040 DEFAULT_THICKNESS = 0.1 m in installed sionna.rt.constants; slab thickness of the floor-penetration calibration scene", status: assumption}
+  calibration_frequency_ghz: {value: 5, unit: GHz, source: "same as phy.carrier_ghz ([0980] 'Common Parameters' PHY BW, 5 GHz chosen, human decision 2026-12-18); RT floor-calibration evaluated at the scenario carrier frequency", status: verified}
+
+channel:                # Stage-4 RT channel generation (tgax/rt/channels.py)
+  # Frequency grid: the fork's baseband subcarrier grid
+  # subcarrier_frequencies(n, spacing) = k*spacing, k in [-n/2, n/2)
+  # (ns3sionna_utils.py:18-37), passed to paths.cfr (ns3sionna_server.py:209,474,874).
+  # NOTE: the fork's ns-3 helper applies a x3 guard grid on top
+  # (sionna-helper.cc:122-123, GUARD_MULTIPLIER=3, sionna-helper.h:208); whether
+  # production runs use the oversampled grid is a Stage-5/6 integration decision
+  # (docs/DECISIONS.md D-stage4-2).
+  f_center_ghz:         {value: 5, unit: GHz, source: "same as phy.carrier_ghz ([0980] 'Common Parameters' PHY BW, 5 GHz chosen, human decision 2026-12-18); RT carrier via scene.frequency (ns3sionna_server.py:179)", status: verified}
+  n_subcarriers:        {value: 1024, unit: "-", source: "fork helper/sionna-utils.h:112-114 getFFTSize(WIFI_STANDARD_80211ax, 80 MHz) = 256*(80/20) = 1024", status: verified}
+  subcarrier_spacing_hz: {value: 78125, unit: Hz, source: "fork helper/sionna-utils.h:139-141 getSubcarrierSpacing(WIFI_STANDARD_80211ax) = 78125 Hz; default helper/sionna-helper.cc:36", status: verified}
+  cir_sampling_frequency_ghz: {value: 1, unit: GHz, source: "fork ns3sionna_server.py:471,871 paths.cir(sampling_frequency=1e9, normalize_delays=False)", status: verified}
+  rt_max_depth:         {value: 5, unit: "-", source: "fork ns3sionna_server.py:82 rt_max_depth (rt_fast=False, 'realistic but slow' profile)", status: verified}
+  rt_samples_per_src:   {value: 1000000, unit: "-", source: "fork ns3sionna_server.py:83 rt_samples_per_src", status: verified}
+  tx_antenna_pattern:   {value: "tr38901", unit: "-", source: "fork mimo_data_contract.py:72-79 TX_ARRAY_DEFAULTS pattern", status: verified}
+  rx_antenna_pattern:   {value: "dipole", unit: "-", source: "fork mimo_data_contract.py:81-88 RX_ARRAY_DEFAULTS pattern", status: verified}
+  antenna_spacing:      {value: 0.5, unit: "lambda", source: "fork mimo_data_contract.py:72-88 TX/RX_ARRAY_DEFAULTS vertical/horizontal_spacing = 0.5", status: verified}
+
+nodes:
+  aps_per_apartment:    {value: 1,   unit: "-", source: "[0980] '1 - Residential Scenario' APs location: one AP per apartment; 'M = Number of Apartments = 100', 'M1 = [100]' (all HEW)", status: verified}
+  stas_per_apartment:   {value: 10,  unit: "-", source: "[0980] '1 - Residential Scenario' 'N = [2] or N = 10'; N=10 = performance value per bracket convention (Note 4 example '2 of 10 STAs'); human decision 2026-12-18", status: verified}
+  ap_height_m:          {value: 1.5, unit: m, source: "[0980] '1 - Residential Scenario' APs location: 'at z = 1.5 m above the floor level of the apartment'", status: verified}
+  sta_height_m:         {value: 1.5, unit: m, source: "[0980] '1 - Residential Scenario' STAs location: 'at z = 1.5m above the floor level of the apartment'", status: verified}
+  node_placement:       {value: "random xy, uniform distribution, within own apartment", unit: "-", source: "[0980] '1 - Residential Scenario' APs/STAs location: 'random xy-locations (uniform distribution)'", status: verified}
+
+mobility:               # server-side random-walk containment (ns3sionna_server.py --mobility_bbox_*); no IEEE parameter
+  bbox_toggle:          {value: true,  unit: "-", source: "human decision 2026-12-20: reflect mobile STAs at the apartment scene x/y bounding box so none escapes the coverage area; the 15 s seed-1 run had STA3 reach x=-11.5 m (far beyond scene bbox xmin=-6.86 m) through a geometry gap; ns3sionna_server.py:1069 --mobility_bbox_toggle", status: assumption}
+  bbox_margin_m:        {value: 1.0,   unit: m, source: "human decision 2026-12-20: 1 m outward buffer around the apartment scene bbox so STAs stay close to the house (was 3.0 m in the first containment run; reduced to keep STAs nearer the apartment); resulting box x[-7.86,1.01] y[-1.30,8.41]; ns3sionna_server.py:1071 --mobility_bbox_margin", status: assumption}
+
+phy:
+  ap_tx_power_dbm:      {value: 20, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'AP TX Power: 20 dBm per antenna' (per antenna; AP has 2 antennas)", status: verified}
+  sta_tx_power_dbm:     {value: 15, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'STA TX Power: 15 dBm per antenna'", status: verified}
+  noise_figure_db:      {value: 7,  unit: dB, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'Noise Figure: 7dB' (system level; the 10 dB in [0571] IM4 applies to PHY/PER Box-5 simulations, not system sims)", status: verified}
+  bandwidth_mhz:        {value: 80, unit: MHz, source: "[0980] 'Common Parameters' PHY BW: '[20MHz BSS at 2.4GHz, or 80 MHz BSS at 5GHz]'; 5 GHz @ 80 MHz chosen, human decision 2026-12-18", status: verified}
+  carrier_ghz:          {value: 5,  unit: GHz, source: "[0980] 'Common Parameters' PHY BW: all BSSs all at 2.4GHz or all at 5GHz; 5 GHz chosen, human decision 2026-12-18; [0980] Distance-based Path Loss: formulas evaluated at carrier frequency of the band", status: verified}
+  ap_tx_antennas:       {value: 2, unit: "-", source: "[0980] 'Common Parameters' PHY: 'AP Number of TX antennas: All APs with [2] or all with 4'; [2] = calibration default, human decision 2026-12-18", status: verified}
+  ap_rx_antennas:       {value: 2, unit: "-", source: "[0980] 'Common Parameters' PHY: 'AP Number of RX antennas: All APs with [2] or all with 4' (same as TX)", status: verified}
+  sta_tx_antennas:      {value: 1, unit: "-", source: "[0980] 'Common Parameters' PHY: 'STA Number of TX antennas: All STAs with [1] or all with 2'; [1] = calibration default, human decision 2026-12-18", status: verified}
+  sta_rx_antennas:      {value: 1, unit: "-", source: "[0980] 'Common Parameters' PHY: 'STA Number of RX antennas' (same as TX)", status: verified}
+  ap_antenna_gain_dbi:  {value: 0,  unit: dBi, source: "[0980] 'Common Parameters' PHY: 'AP antenna gain: +0dBi'", status: verified}
+  sta_antenna_gain_dbi: {value: -2, unit: dBi, source: "[0980] 'Common Parameters' PHY: 'STA antenna gain: -2dBi'", status: verified}
+  mcs:                  {value: 0,  unit: "-", source: "[0980] '1 - Residential Scenario' PHY: '[use MCS0 for all transmissions] or [use MCS7...]'; MCS0 chosen, human decision 2026-12-18", status: verified}
+  gi:                   {value: "short", unit: "-", source: "[0980] '1 - Residential Scenario' PHY: 'GI: Short'", status: verified}
+  bss_channels_80mhz:   {value: 3, unit: "-", source: "[0980] '1 - Residential Scenario' MAC: '5GHz: random assignment of [3] or 5 80MHz non-overlapping channels'; [3] = calibration default", status: verified}
+
+mac:
+  access_protocol:      {value: "EDCA default per traffic class", unit: "-", source: "[0980] '1 - Residential Scenario' MAC: '[EDCA with default parameters according to traffic class]'", status: verified}
+  max_retries:          {value: 10, unit: "-", source: "[0980] '1 - Residential Scenario' MAC: 'Max retries: 10'", status: verified}
+  rts_cts:              {value: "off", unit: "-", source: "[0980] '1 - Residential Scenario' MAC: 'RTS/CTS Threshold: [No RTS/CTS]'", status: verified}
+  aggregation:          {value: "A-MPDU, 64 MPDU max, immediate BA, no A-MSDU", unit: "-", source: "[0980] '1 - Residential Scenario' MAC: '[A-MPDU / 64 MPDU aggregation size / BA window size, No A-MSDU, with immediate BA]'; BA window size not specified in the doc — ns-3 default applies (docs/OPEN_QUESTIONS.md)", status: verified}
+  beacon:               {value: "220 octets @ 6 Mbps every 100 TU (5 GHz)", unit: "-", source: "[0980] '1 - Residential Scenario' traffic table, MGMT row: '220 octets long Beacon frame @ ... 6 Mbps in 5 GHz ... every 100 TUs'", status: verified}
+  association:          {value: 100, unit: "%", source: "[0980] '1 - Residential Scenario' MAC: 'X% of STAs in an apartment are associated to the AP in the apartment ... [X=100]'", status: verified}
+
+traffic:
+  model:                {value: "full_buffer", unit: "-", source: "[0980] '1 - Residential Scenario' Traffic model: 'For Calibration: Use full buffer traffic'; chosen for Stage 5/6 baseline, performance mix D1-D7 deferred to Stage 7, human decision 2026-12-18", status: verified}
+  direction:            {value: "DL", unit: "-", source: "[0980] '1 - Residential Scenario': 'Downlink only or Uplink only'; DL chosen as baseline default (0571 Box 1 Test 2 = DL only), assumption pending human review", status: assumption}
+
+sim:
+  duration_s:           {value: 10, unit: s, source: "[0571] 'System Simulation – High Level Description': 'Multiple transmission events with typical aggregate duration 1-10[sec] beyond a warm-up time'; upper end of documented range chosen", status: verified}
+  warmup_s:             {value: 1, unit: s, source: "[0571] 'System Simulation – High Level Description': warm-up period for MCS/load convergence, no fixed value; [0980] 'How to determine the simulation time': calibration step 1 measures stabilization time t. 1 s chosen as assumption pending measurement", status: assumption}
+  drops:                {value: 1, unit: "-", source: "[0571] 'System Simulation – High Level Description': 'a system simulation is comprised of multiple drops'; [0571] Box 1 'at least [x] drops ... for convergence' leaves x open. 1 drop per seed for Stage 5 smoke; sweep over seeds/drops in Stage 7, assumption", status: assumption}

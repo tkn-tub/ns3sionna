@@ -1,0 +1,15 @@
+scenario: S1 integration profiles
+channel:
+  number: {value: 42, unit: "-", source: "Stage 6 co-channel 80 MHz baseline in tgax.analysis.baseline", status: assumption}
+  total_tx_power_dbm: {value: 20, unit: dBm, source: "Use the S1 AP per-antenna value as equal total TX power at both endpoints for this integration profile", status: assumption}
+smoke:
+  duration_s: {value: 2, unit: s, source: "Short integration profile with the 1 s S1 warm-up", status: assumption}
+  offered_rate_mbps: {value: 20, unit: Mbit/s, source: "Bound the smoke-test packet workload per station", status: assumption}
+reference:
+  offered_rate_mbps: {value: 600, unit: Mbit/s, source: "Stage 6 full-buffer offered load per station", status: assumption}
+siso:
+  mode: {value: siso, unit: "-", source: "Stage 6 SISO compatibility baseline", status: assumption}
+  antennas: {value: 1, unit: ports, source: "SISO diagnostic uses one port at both endpoints", status: assumption}
+su-mimo:
+  mode: {value: spatial-multiplexing, unit: "-", source: "Two-stream HE SU integration profile", status: assumption}
+  antennas: {value: 2, unit: ports, source: "Symmetric 2x2 array profile for the generated S1 scene", status: assumption}
