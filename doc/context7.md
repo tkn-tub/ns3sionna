@@ -20,9 +20,8 @@ codex mcp list
 
 Use either the plugin or manual MCP setup. OAuth requires signing in to your
 Context7 account. Start a new Codex thread after installing the plugin so its
-tools and skill load. The repository's `AGENTS.md` requests documentation
-lookups when Context7 is available. Registration alone does not prove that
-documentation queries work; verify with a query after authentication.
+tools and skill load. After authentication, run a documentation query to
+verify the setup.
 
 See the [Context7 Codex guide](https://context7.com/docs/clients/codex) and
 [official OpenAI MCP documentation](https://developers.openai.com/codex/mcp).

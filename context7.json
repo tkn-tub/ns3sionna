@@ -18,7 +18,6 @@
     ".idea"
   ],
   "excludeFiles": [
-    "AGENTS.md",
     "doc/mimo-model.md",
     "doc/mimo-entwicklung-und-validierung.md",
     "doc/mu-mimo-improvement-plan-2026-11-19.md"
