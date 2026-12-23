@@ -1,0 +1,127 @@
+# S4a Outdoor Large BSS + Residential — IEEE 802.11ax TGax evaluation scenario
+# (priority 5: the hierarchical indoor/outdoor overlay of S4 + S1).
+# Schema: every parameter is a mapping {value, unit, source, status}.
+#   status: verified (primary doc in hand) | unverified (secondary summary only) | assumption
+# Primary sources retrieved 2026-12-18 from the public IEEE mentor portal; plain-text
+# extracts in spec/ieee/ (see spec/ieee/README.md for URLs + provenance):
+#   [0980] = IEEE 802.11-14/0980r16 "TGax Simulation Scenarios"
+#   [0571] = IEEE 802.11-14/0571r12 "TGax Evaluation Methodology"
+# Bracket convention [0980, "Notes on this version"]: values in [] are defaults for
+# calibration; unbracketed values are mandatory for performance evaluation.
+# S4a inherits the S4 option choices (UMi, AP2/STA1, MCS0, no wrap-around, 5 dB
+# shadowing, full_buffer DL — assumptions A19-A26) and the S1 option choices
+# (N=10 STAs/apartment, 5 GHz @ 80 MHz — human decisions 2026-12-18). S4a-specific
+# conventions decided by the human 2026-12-19 (question tool): 7-cell selection =
+# centre + 6 neighbours; building = S1 topology floors=1 taken literally (2x10 =
+# 20 apartments, overlap tolerated); 80/20 split implemented per-BSS at dropping
+# time; traffic = full_buffer DL. See docs/DECISIONS.md D-stage8-4.
+
+scenario: s4a_outdoor_residential
+
+geometry:
+  # --- outdoor part: S4 hexagonal grid, reduced to 7 cells ([0980] 4a) ---
+  layout:                 {value: "7-cell hexagonal cluster (centre + 6 neighbours) of the S4 grid", unit: "-", source: "[0980] '4a- Outdoor Large BSS + Residential Scenario' Environment: 'an overlay of the following Scenario 4, with the exception that only 7 cells are included out of the 19'; WHICH 7 cells: Figure 10 is an IMAGE (not in the text extract) -> the centre + 6 neighbours ring-1 cluster chosen (hexgrid.hex_cells(1), the standard N=7 hex cluster); human decision 2026-12-19 (question tool); assumption, docs/OPEN_QUESTIONS.md", status: assumption}
+  n_cells:                {value: 7, unit: "-", source: "[0980] '4a- Outdoor Large BSS + Residential Scenario' Environment: 'only 7 cells are included out of the 19'", status: verified}
+  inter_bss_distance_m:   {value: 130, unit: m, source: "inherited from S4 ([0980] '4 - Outdoor Large BSS Scenario' BSS layout: 'With ICD = 130m'); S4a is an overlay of S4 ('an overlay of the following Scenario 4')", status: verified}
+  bss_radius_m:           {value: 75.05552156174957, unit: m, source: "DERIVED as in S4 (assumption A19): hex-grid tiling requires neighbour spacing = 2*apothem and apothem = R*sqrt(3)/2 (the [0980] S3 convention) -> R = ICD/sqrt(3) = 130/sqrt(3) = 75.0555 m; the S4 text line 'h=sqrt(R2-R2/4)/2' carries an extra /2 vs the S3 formula that would make cells overlap — read as a typo artefact, docs/OPEN_QUESTIONS.md", status: assumption}
+  reuse:                  {value: 1, unit: "-", source: "inherited from S4 ([0980] '4 - Outdoor Large BSS Scenario': 'We should consider a hexagonal deployment using frequency reuse 1'; 'Frequency reuse 1 is used'); S4a is an overlay of S4", status: verified}
+  wrap_around:            {value: "not used", unit: "-", source: "inherited from S4 (assumption A20): [0980] S4 Environment lists 'Wrap-around (radio-distance based): Used / Not used' (option open); [0980] 'Open issues' warns about wrap-around artefacts with CSMA -> baseline uses NO wrap-around; pending human review", status: assumption}
+  ground_margin_m:        {value: 50, unit: m, source: "NOT specified in [0980]; same role as S4 ground_margin_m (assumption A21): RT ground-plane margin around the 7-cell hex-grid extent; pending human review", status: assumption}
+  ground_material:        {value: "asphalt_concrete", unit: "-", source: "NOT specified in [0980] S4/S4a (statistical channel model); same as S4 (assumption A22): 'Outdoor street deployment' -> asphalt_concrete, the ITU-R P.2040 ground type matching a street surface (installed sionna.rt radio_materials.itu.ITU_MATERIALS_PROPERTIES, verified 2026-12-19); pending human review", status: assumption}
+  ground_thickness_m:     {value: 0.1, unit: "-", source: "same value as S1/S3/S4 ground/wall thickness (assumptions A4/A10/A22): RT slab construction parameter, matches ITU-R P.2040 DEFAULT_THICKNESS = 0.1 m in installed sionna.rt.constants", status: assumption}
+  mini:                   # development smoke variant (smaller ground margin); not an IEEE parameter
+    ground_margin_m:      {value: 20, unit: m, source: "Stage-8 dev smoke variant; smaller RT scene for fast tests; not an IEEE parameter; assumption (same pattern as S4 geometry.mini)", status: assumption}
+
+  # --- residential part: one S1-topology building per BSS, floors = 1 ---
+  residential:
+    buildings_per_bss:    {value: 1, unit: "-", source: "[0980] '4a- Outdoor Large BSS + Residential Scenario' Environment: 'A Residential building per each BSS'", status: verified}
+    center_radius_m:      {value: 65, unit: m, source: "[0980] '4a-...' Environment: 'which center is placed in a random uniform position within a radius of ICD/2 around the AP'; ICD/2 = 130/2 = 65 m; 'random uniform position within a radius' read as uniform over the DISC (area-uniform: r = radius*sqrt(U)), the standard reading of 'uniform within a radius'; assumption on the radial density, docs/DECISIONS.md D-stage8-4", status: assumption}
+    building_seed:        {value: 0, unit: "-", source: "NOT in [0980] (the doc says 'random uniform position' without fixing a seed); the building centres are scene geometry, so the seed lives with the geometry builder (tgax/geometry/outdoor_residential.py, default = this value); convention, docs/DECISIONS.md D-stage8-4", status: assumption}
+    floors:               {value: 1, unit: "-", source: "[0980] '4a-...' Environment: 'the Residential building topology is as defined in Scenario 1, with the exception that the number of floors is set to 1'", status: verified}
+    apartments_grid:      {value: [2, 10], unit: "-", source: "S1 topology inherited ([0980] '1 - Residential Scenario' Topology: '2x10 apartments in each floor'); with floors=1 -> 20 apartments per building; [rows along +y, cols along +x] convention as in S1 (cfg s1_residential.yaml geometry.apartments_grid); human decision 2026-12-19: taken literally (20 apartments/building), building-building overlap tolerated ([0980] is silent on overlap; the 100 m footprint can reach into neighbouring cells), docs/OPEN_QUESTIONS.md", status: verified}
+    apartment_size_m:     {value: [10, 10, 3], unit: m, source: "S1 topology inherited ([0980] '1 - Residential Scenario' Topology: 'Apartment size: 10m x 10m x 3m')", status: verified}
+    wall_thickness_m:     {value: 0.1, unit: m, source: "same value as S1/S3/S4 (assumption A4/A10): RT room-shell construction parameter; [0980] models walls as a 5 dB pathloss term, not geometry", status: assumption}
+    orientation:          {value: "axis-aligned, no rotation", unit: "-", source: "NOT specified in [0980] 4a (Figure 10 is an image); buildings placed axis-aligned (apartment grid axes parallel to world x/y, same convention as S1); assumption, docs/OPEN_QUESTIONS.md", status: assumption}
+
+propagation:
+  # [0980] 4a: "Channel Model: See Scenario 1 and 4 {indoor/outdoor??}" — the doc
+  # itself flags the indoor/outdoor channel split as open. Implementation: outdoor
+  # links (outdoor AP <-> any STA) use the S4 ITU-UMi statistical model; indoor
+  # links (indoor AP <-> indoor STA, same apartment) use the S1 TGac model; the
+  # cross-category links (outdoor AP <-> indoor STA and indoor AP <-> outdoor STA)
+  # are NOT defined by the doc -> OPEN_QUESTIONS entry (they need the S1 wall/floor
+  # traversal bookkeeping + an outdoor-to-indoor penetration value that [0980]
+  # does not give for 4a). Association decisions (drop_s4a) only need the
+  # outdoor-AP ranking (S4 formula) and the indoor same-apartment ranking (S1
+  # formula, W=0 within an apartment), both defined.
+  outdoor_pathloss_nlos:  {value: "36.7*log10(d) + 22.7 + 26.0*log10(fc)", unit: dB, source: "inherited from S4 ([0980] '4 - Outdoor Large BSS Scenario' Channel Model, NLOS links: 'PL(ITU-NLOS) d(m) = 36.7log10(d) + 22.7 + 26.0log10(fc)'); 4a says 'Channel Model: See Scenario 1 and 4'", status: verified}
+  outdoor_shadowing_std_db: {value: 5, unit: dB, source: "same as S4 (assumption A24) / S1 ([0980] '1 - Residential Scenario': 'Log-normal with 5 dB standard deviation, iid across all links')", status: assumption}
+  indoor_pathloss_formula: {value: "40.05 + 20*log10(fc/2.4) + 20*log10(min(d,5)) + (d>5)*35*log10(d/5) + 18.3*F**((F+2)/(F+1)-0.46) + 5*W", unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model, Pathloss model (verbatim formula); S4a buildings are single-floor (floors=1), so intra-building links have F=0 (floor term 0 dB); W = walls traversed (x + y directions); 4a says 'Channel Model: See Scenario 1 and 4'", status: verified}
+  indoor_wall_loss_db:    {value: 5, unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: pathloss term '+ 5*W' (W = walls traversed in x + y directions)", status: verified}
+  indoor_floor_loss_formula: {value: "18.3 * F ** ((F + 2) / (F + 1) - 0.46)", unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: pathloss term '18.3*F^((F+2)/(F+1)-0.46)', F = number of floors traversed; kept for schema completeness (the S1 formula reference); single-floor buildings -> F=0 for intra-building links", status: verified}
+  indoor_shadowing_std_db: {value: 5, unit: dB, source: "[0980] '1 - Residential Scenario' Channel Model: 'Log-normal with 5 dB standard deviation, iid across all links'", status: verified}
+
+channel:                # Stage-4 RT channel generation (tgax/rt/channels.py); same as S4
+  f_center_ghz:         {value: 5, unit: GHz, source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency: '5GHz: all BSSs are using the same 80MHz channel'; 4a PHY: 'Same parameters as defined for the STAs in Scenario 1 and Scenario 4' (both 5 GHz)", status: verified}
+  n_subcarriers:        {value: 1024, unit: "-", source: "fork helper/sionna-utils.h:112-114 getFFTSize(WIFI_STANDARD_80211ax, 80 MHz) = 256*(80/20) = 1024", status: verified}
+  subcarrier_spacing_hz: {value: 78125, unit: Hz, source: "fork helper/sionna-utils.h:139-141 getSubcarrierSpacing(WIFI_STANDARD_80211ax) = 78125 Hz; default helper/sionna-helper.cc:36", status: verified}
+  cir_sampling_frequency_ghz: {value: 1, unit: GHz, source: "fork ns3sionna_server.py:471,871 paths.cir(sampling_frequency=1e9, normalize_delays=False)", status: verified}
+  rt_max_depth:         {value: 5, unit: "-", source: "fork ns3sionna_server.py:82 rt_max_depth (rt_fast=False, 'realistic but slow' profile)", status: verified}
+  rt_samples_per_src:   {value: 1000000, unit: "-", source: "fork ns3sionna_server.py:83 rt_samples_per_src", status: verified}
+  tx_antenna_pattern:   {value: "tr38901", unit: "-", source: "fork mimo_data_contract.py:72-79 TX_ARRAY_DEFAULTS pattern", status: verified}
+  rx_antenna_pattern:   {value: "dipole", unit: "-", source: "fork mimo_data_contract.py:81-88 RX_ARRAY_DEFAULTS pattern", status: verified}
+  antenna_spacing:      {value: 0.5, unit: "lambda", source: "fork mimo_data_contract.py:72-88 TX/RX_ARRAY_DEFAULTS vertical/horizontal_spacing = 0.5", status: verified}
+
+nodes:
+  # --- outdoor (S4-inherited) ---
+  outdoor_stas_per_bss:   {value: 50, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' Number of STA: 'N=50' (unbracketed = mandatory) / '[N1=50]' (all HEW); 4a: 'Number of STA and STAs type: See Scenario 1 and 4' -> outdoor STAs follow S4 (N=50 per BSS, all HEW)", status: verified}
+  outdoor_sta_indoor_fraction: {value: 0.20, unit: "-", source: "[0980] '4a-...' Association: 'STAs defined by Scenario 4: 80% associate as defined by Scenario 4 / 20% associate with strongest AP from a Residential building'; per-BSS implementation (50 STAs per BSS -> 40 outdoor-AP + 10 indoor-AP of the own building), human decision 2026-12-19 (question tool); docs/OPEN_QUESTIONS.md records the implementation reading", status: verified}
+  ap_height_m:            {value: 10, unit: m, source: "S4 APs location ([0980] '4 - Outdoor Large BSS Scenario'): 'Place APs on the center of each hexagon. Antenna height 10 m.'; 4a APs location: 'See Scenario 1 and 4' (outdoor APs -> S4)", status: verified}
+  sta_height_m:           {value: 1.5, unit: m, source: "S4 STAs location ([0980] '4 - Outdoor Large BSS Scenario'): 'STA antenna height 1.5 m.'; 4a STAs location: 'See Scenario 1 and 4' (outdoor STAs -> S4)", status: verified}
+  indoor_ap_height_m:     {value: 1.5, unit: m, source: "S1 APs location ([0980] '1 - Residential Scenario'): 'place AP in random xy-locations (uniform distribution) at z = 1.5 m above the floor level of the apartment'; 4a APs location: 'See Scenario 1 and 4' (indoor APs -> S1)", status: verified}
+  indoor_sta_height_m:    {value: 1.5, unit: m, source: "S1 STAs location ([0980] '1 - Residential Scenario'): 'place STAs in random xy-locations (uniform distribution) at z = 1.5m above the floor level of the apartment'; 4a STAs location: 'See Scenario 1 and 4' (indoor STAs -> S1)", status: verified}
+  stas_per_apartment:     {value: 10, unit: "-", source: "S1 Number of STA ([0980] '1 - Residential Scenario': 'N = [2] or N = 10'; N=10 per the S1 human decision 2026-12-18, same choice as s1_residential.yaml nodes.stas_per_apartment); 4a: 'Number of STA and STAs type: See Scenario 1 and 4' (indoor STAs -> S1)", status: verified}
+  min_sta_ap_distance_m:  {value: 10, unit: m, source: "S4 STAs location ([0980] '4 - Outdoor Large BSS Scenario'): 'at a minimum X-Y distance of 10 m from every AP'; applied to ALL APs of the S4a scenario (outdoor + indoor): 4a STAs location says 'See Scenario 1 and 4', and 'every AP' in the overlay contains the residential APs; implementation choice, docs/DECISIONS.md D-stage8-4", status: assumption}
+  node_placement:         {value: "outdoor STAs: xy uniform within the 7-cell area, >= 10 m X-Y from every AP (outdoor + indoor); indoor AP/STA: xy uniform within own apartment (S1 rule)", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' STAs location (uniform within cell area, min distance) + '1 - Residential Scenario' APs/STAs location ('random xy-locations (uniform distribution)' in each apartment); 4a: 'See Scenario 1 and 4'", status: verified}
+  association:
+    outdoor_stas:         {value: "80% strongest outdoor AP (S4 rule: ITU-UMi NLOS PL + shadowing, iid drop-until-full, N1=50 cap); 20% strongest indoor AP of the own BSS building (S1-style PL + shadowing, no cap)", unit: "-", source: "[0980] '4a-...' Association: 'STAs defined by Scenario 4: 80% associate as defined by Scenario 4 / 20% associate with strongest AP from a Residential building'; 'strongest' = highest received power = argmin(PL + shadowing) as in S1/S3/S4; per-BSS split at dropping time (human decision 2026-12-19); 'a Residential building' read as the building of the STA's own BSS (one building per BSS), docs/DECISIONS.md D-stage8-4", status: assumption}
+    indoor_stas:          {value: "X=100: every indoor STA associates with the AP of its own apartment", unit: "-", source: "[0980] '1 - Residential Scenario' Association: 'X% of STAs in an apartment are associated to the AP in the apartment ... [X=100]'; 4a: 'STAs defined by Scenario 1, associate as defined by Scenario 1'", status: verified}
+  management:
+    outdoor_aps:          {value: "all outdoor APs belong to the same management entity", unit: "-", source: "[0980] '4a-...' Management: 'It is allowed to assume that all outdoor APs belong to the same management entity'", status: verified}
+    indoor_aps:           {value: "each indoor AP belongs to a different management entity", unit: "-", source: "[0980] '4a-...' Management: 'Each indoor AP belongs to a different management entity'", status: verified}
+
+phy:
+  # [0980] 4a PHY parameters: "Same parameters as defined for the STAs in Scenario 1
+  # and Scenario 4" -> the S1/S4 common values (both agree; the only difference is
+  # GI: S1 Short vs S4 Long — the 4a common-parameters table (l.1467-1475) says
+  # "GI: [long]" -> Long chosen, consistent with S4).
+  ap_tx_power_dbm:      {value: 20, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'AP TX Power: 20 dBm per antenna'", status: verified}
+  sta_tx_power_dbm:     {value: 15, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'STA TX Power: 15 dBm per antenna'", status: verified}
+  noise_figure_db:      {value: 7, unit: dB, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'Noise Figure: 7dB'", status: verified}
+  bandwidth_mhz:        {value: 80, unit: MHz, source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency: '5GHz: all BSSs are using the same 80MHz channel'; 4a: same parameters as S1/S4 (S1: 80 MHz @ 5 GHz, human decision 2026-12-18)", status: verified}
+  carrier_ghz:          {value: 5, unit: GHz, source: "same as channel.f_center_ghz ([0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency; 4a PHY: same as S1/S4)", status: verified}
+  ap_tx_antennas:       {value: 2, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'AP #of TX antennas: All APs with [2] or all APs with 4'; [2] = calibration default (assumption, consistent with S1); 4a: same parameters as S1/S4", status: verified}
+  ap_rx_antennas:       {value: 2, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'AP #of RX antennas: All APs with [2] or all APs with 4' (same as TX)", status: verified}
+  sta_tx_antennas:      {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'STA #of TX antennas: All STAs with [1] or all STAs with 2'; [1] = calibration default (assumption, consistent with S1); 4a: same parameters as S1/S4", status: verified}
+  sta_rx_antennas:      {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'STA #of RX antennas: All STAs with [1] or all STAs with 2' (same as TX)", status: verified}
+  ap_antenna_gain_dbi:  {value: 0, unit: dBi, source: "[0980] 'Common Parameters' PHY: 'AP antenna gain: +0dBi'", status: verified}
+  sta_antenna_gain_dbi: {value: -2, unit: dBi, source: "[0980] 'Common Parameters' PHY: 'STA antenna gain: -2dBi'", status: verified}
+  mcs:                  {value: 0, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: '[use MCS0 for all transmissions] or [use MCS7 for all transmissions]'; MCS0 chosen (bracket convention + consistent with S1/S2/S3, human decisions 2026-12-18); 4a: same parameters as S1/S4", status: verified}
+  gi:                   {value: "long", unit: "-", source: "[0980] '4a-...' Common parameters PHY: 'GI: [long]'; S4 PHY: 'GI: Long' (S1 says Short — the 4a common table resolves to Long)", status: verified}
+  bss_channels_80mhz:   {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC: 'Frequency reuse 1 is used... all BSSs are using the same 80MHz channel [Same Primary channel]' -> ONE shared 80 MHz channel (reuse 1) for the outdoor BSSs; the residential APs are separate management entities (channel assignment for them is a MAC-stage question, docs/OPEN_QUESTIONS.md)", status: verified}
+
+mac:
+  access_protocol:      {value: "EDCA default per traffic class", unit: "-", source: "[0980] '4a-...' MAC parameters: 'All parameters except the ones listed in this table are same as in Scenario 1 and Scenario 4'; S4 MAC: '[EDCA with default EDCA Parameters set]'", status: verified}
+  max_retries:          {value: 10, unit: "-", source: "[0980] '4a-...' common MAC parameters: 'Max number of retries: 10'", status: verified}
+  rts_cts:              {value: "off", unit: "-", source: "[0980] S4 MAC: 'RTS/CTS Threshold: [no RTS/CTS]'; 4a inherits S4 MAC parameters", status: verified}
+  aggregation:          {value: "A-MPDU, immediate BA, no A-MSDU", unit: "-", source: "[0980] '4a-...' common MAC parameters: 'Aggregation: A-MPDU, max aggregation size = 64, No A-MSDU, immediate BA (aggregation is assumed to be ON)'; BA window size not specified — ns-3 defaults apply (docs/OPEN_QUESTIONS.md)", status: verified}
+  beacon:               {value: "280 octets @ 6 Mbps every 100 TU (5 GHz)", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' traffic table, D8 row: '280 octets long Beacon frame @ 1 Mbps in 2.4 GHz/ @ 6 Mbps in 5 GHz is transmitted every 100 TUs'; 4a inherits the S4/S1 MAC parameters (S1 beacon: 220 octets — the 4a common table does not restate the beacon size; S4 value kept, docs/OPEN_QUESTIONS.md)", status: assumption}
+
+traffic:
+  model:                {value: "full_buffer", unit: "-", source: "[0980] '4a-...' Traffic model: 'TBD' (explicit); 'Traffic model for STAs defined by Scenario 1, is defined by Scenario 1' (S1 calibration convention: 'For Calibration: Use full buffer traffic'); the doc's second sentence references 'Scenario 2' which does not exist in the 4a overlay (template artefact, docs/OPEN_QUESTIONS.md); full_buffer DL chosen per the S1/S2/S3/S4 calibration pattern + human decision 2026-12-19 (question tool); the 4a performance mix is deferred to the performance runs", status: assumption}
+  direction:            {value: "DL", unit: "-", source: "consistent with S1/S2/S3/S4 traffic.direction ([0980] S1: 'Downlink only or Uplink only'; DL chosen as baseline default, assumption A1 pattern); human decision 2026-12-19 (question tool)", status: assumption}
+
+sim:
+  duration_s:           {value: 10, unit: s, source: "[0571] 'System Simulation – High Level Description': 'Multiple transmission events with typical aggregate duration 1-10[sec] beyond a warm-up time'; upper end of documented range chosen (same as S1/S2/S3/S4)", status: verified}
+  warmup_s:             {value: 1, unit: s, source: "[0571] 'System Simulation – High Level Description': warm-up period, no fixed value; same assumption as S1/S2/S3/S4 (docs/ASSUMPTIONS.md)", status: assumption}
+  drops:                {value: 1, unit: "-", source: "[0571] 'System Simulation – High Level Description': 'a system simulation is comprised of multiple drops'; x left open by [0571] Box 1; same convention as S1/S2/S3/S4 (sweep over seeds/drops), assumption", status: assumption}

@@ -1,0 +1,16 @@
+scenario: S2–S4a integration profiles
+channel:
+  number: {value: 42, unit: "-", source: "Stage 14 80 MHz integration channel. One shared channel for the coupled runner", status: assumption}
+  tx_power: {value: equal_total_ap_setting, unit: "-", source: "Stage 14 runner applies the scenario AP TX power as equal total TX power at both endpoints", status: assumption}
+smoke:
+  su_mimo_polarization: {value: VH, unit: "-", source: "Dual-polarized two-port integration profile; verified by bidirectional CFR measurements on the seeded Stage 15 links", status: assumption}
+  bss_count: {value: 2, unit: BSS, source: "Exercise multiple BSSs in a bounded runtime. S4a selects one station per link category and separates their source cells", status: assumption}
+  s4a_cross_link_selection: {value: fewest_room_envelopes_then_distance, unit: "-", source: "Select a bounded outdoor-to-indoor integration fixture by geometry; Stage 15 CFR and MAC/PHY traces verified the resulting link budget", status: assumption}
+  duration_s: {value: 2, unit: s, source: "Stage 14 integration duration with the scenario warm-up", status: assumption}
+  offered_rate_mbps: {value: 20, unit: Mbit/s, source: "Stage 14 bounded smoke workload per station", status: assumption}
+cochannel:
+  offered_rate_mbps: {value: 600, unit: Mbit/s, source: "Stage 14 full-buffer offered load per station", status: assumption}
+s3:
+  reuse: {value: 1, unit: "-", source: "IEEE 802.11-14/0980, Scenario 3, Topology and STAs location Reuse 1. Supported Stage 8 drop", status: verified}
+s4a:
+  smoke_rts_cts: {value: true, unit: "-", source: "Protect shared-channel unicast after the observed S4a SYN-ACK collisions; ns-3 WifiRemoteStationManager RtsCtsThreshold enables protection with a zero byte threshold", status: assumption}

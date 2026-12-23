@@ -55,3 +55,5 @@ assignment. The smoke profile demonstrates coupled operation.
   seed, topology, executable settings and software versions.
 - `sim/ns3_run.log` records the native run. Use a fresh output directory
   for each entry-point invocation.
+
+See also [S2, S3, S4 and S4a](scenarios.md).

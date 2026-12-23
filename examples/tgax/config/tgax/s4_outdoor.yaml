@@ -1,0 +1,94 @@
+# S4 Outdoor Large BSS — IEEE 802.11ax TGax evaluation scenario (priority 4).
+# Schema: every parameter is a mapping {value, unit, source, status}.
+#   status: verified (primary doc in hand) | unverified (secondary summary only) | assumption
+# Primary sources retrieved 2026-12-18 from the public IEEE mentor portal; plain-text
+# extracts in spec/ieee/ (see spec/ieee/README.md for URLs + provenance):
+#   [0980] = IEEE 802.11-14/0980r16 "TGax Simulation Scenarios"
+#   [0571] = IEEE 802.11-14/0571r12 "TGax Evaluation Methodology"
+# Bracket convention [0980, "Notes on this version"]: values in [] are defaults for
+# calibration; unbracketed values are mandatory for performance evaluation.
+# S4 option choices follow the bracket convention + [0980] explicit prose
+# (reuse 1: "We should consider a hexagonal deployment using frequency reuse 1");
+# human review pending — see docs/PROGRESS.md and docs/OPEN_QUESTIONS.md.
+
+scenario: s4_outdoor
+
+geometry:
+  layout:                 {value: "hexagonal BSS grid", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' prose: 'a hexagonal BSS layout is considered with a frequency reuse pattern'; 'Define a 19 hexagonal grid as in Figure 9'", status: verified}
+  n_cells:                {value: 19, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' BSS layout configuration: 'Define a 19 hexagonal grid as in Figure 9'", status: verified}
+  inter_bss_distance_m:   {value: 130, unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' BSS layout configuration: 'With ICD = 130m'", status: verified}
+  bss_radius_m:           {value: 75.05552156174957, unit: m, source: "DERIVED, not stated in [0980]: hex-grid tiling requires neighbour spacing = 2*apothem and apothem = R*sqrt(3)/2 (the convention [0980] S3 itself uses: 'ICD = 2*h, h=sqrt(R^2-R^2/4)', h = apothem) -> R = ICD/sqrt(3) = 130/sqrt(3) = 75.0555 m; NB the S4 text line 'h=sqrt(R2-R2/4)/2' carries an extra /2 vs the S3 formula that would make neighbouring cells overlap (apothem 130 > ICD/2 65) — read as a text-extract/typo artefact, flagged in docs/OPEN_QUESTIONS.md", status: assumption}
+  reuse:                  {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario': 'We should consider a hexagonal deployment using frequency reuse 1'; MAC/Center frequency: 'Frequency reuse 1 is used'", status: verified}
+  wrap_around:            {value: "not used", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' Environment: 'Wrap-around (radio-distance based): Used / Not used' (option open in the doc); [0980] 'Open issues' raises 'Use of wrap around for scenarios 3 and 4? Discussion is needed; Use of wrap around with CSMA may create artefacts' -> baseline uses NO wrap-around (same convention/rationale as S3, assumption A11); assumption pending human review", status: assumption}
+  ground_margin_m:        {value: 50, unit: m, source: "NOT specified in [0980]; RT ground-plane margin around the 19-cell hex-grid extent (keeps the grid edge away from the plane boundary so edge cells see no artificial horizon); assumption pending human review", status: assumption}
+  ground_material:        {value: "asphalt_concrete", unit: "-", source: "NOT specified in [0980] S4 (statistical ITU-UMi channel model, no 3D geometry); 'Outdoor street deployment' -> asphalt_concrete is the ITU-R P.2040 ground type matching a street surface (installed sionna.rt radio_materials.itu.ITU_MATERIALS_PROPERTIES, verified 2026-12-19); RT scene parameter only, the [0980] reference model is the statistical formula; assumption pending human review", status: assumption}
+  ground_thickness_m:     {value: 0.1, unit: "-", source: "same value as S1/S3 wall_thickness_m (assumptions A4/A10): RT slab construction parameter, matches ITU-R P.2040 DEFAULT_THICKNESS = 0.1 m in installed sionna.rt.constants; no IEEE value exists for an outdoor ground slab", status: assumption}
+  mini:                   # development smoke variant (smaller ground margin); not an IEEE parameter
+    ground_margin_m:      {value: 20, unit: m, source: "Stage-8 dev smoke variant; smaller RT scene for fast tests; not an IEEE parameter; assumption", status: assumption}
+
+propagation:
+  # [0980] S4 prescribes a STATISTICAL channel model (ITU-UMi, no 3D geometry): the RT
+  # scene (flat ground plane) is our realistic reproduction; the formulas below are the
+  # reference values for spot checks (docs/CALIBRATION.md pattern, as for S3).
+  fading_model:           {value: "[UMi] or UMa", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model: '[UMi] or UMa' (option open in the doc); UMi chosen: bracket convention ([UMi] = calibration default) AND the pathloss equations printed in the same section are explicitly 'from ITU-UMi model [4]'; assumption pending human review", status: assumption}
+  pathloss_los_d_lt_dbp:  {value: "22.0*log10(d) + 28 + 20*log10(fc)", unit: dB, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model, LOS links: 'PL(ITU-LOS) d(m) < dBP = 22.0log10d + 28 + 20log10fc(GHz)'", status: verified}
+  pathloss_los_d_gt_dbp:  {value: "40*log10(d/dBP) + 7.8 - 18*log10(hBS') - 18*log10(hMS') + 2*log10(fc)", unit: dB, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model, LOS links: 'PL(ITU-LOS) d(m) > dBP = 40log10(d>dBP) + 7.8 - 18log10hBS' - 18log10hMS' + 2log10fc(GHz)'", status: verified}
+  pathloss_nlos:          {value: "36.7*log10(d) + 22.7 + 26.0*log10(fc)", unit: dB, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model, NLOS links: 'PL(ITU-NLOS) d(m) = 36.7log10(d) + 22.7 + 26.0log10(fc)'", status: verified}
+  dbp_formula:            {value: "4*hBSp*hMSp*3e8/(fc*1e9)", unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model: 'dBP = 4hBS'hMS'fHzc(=3x10^8)' with fc in GHz -> dBP = 4*hBS'*hMS'*3e8/(fc*1e9) [m]; effective heights 'hBS'=hBS-1.0 and hMS'=hMS-1.0'", status: verified}
+  antenna_heights:        {value: "hMS = 1.5 m (STA); hBS = 10 m (AP) for AP-STA links; hMS = hBS = 1.5 m for STA-STA; hMS = hBS = 10 m for AP-AP", unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model: 'Modify height parameters as follows depending on the link...'", status: verified}
+  distance_convention:    {value: "d = max(3D-distance [m], 1)", unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model: 'd = max(3D-distance [m], 1)'", status: verified}
+  lsp_correlation:        {value: "LSP correlation AP<->STA (AP treated as BS, STA as UT); none for AP-AP and STA-STA links", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model: 'The distance based large scale parameter (LSP) correlation among channel link between base station (BS) and user terminals (UT) is applied to channel link between AP and STAs... No LSP correlation are applied to channel links between AP to AP, and links between STA to STA'", status: verified}
+  shadowing_std_db:       {value: 5, unit: dB, source: "NOT restated in [0980] S4 (the UMi model itself carries shadow fading); same 5 dB log-normal iid convention as [0980] S1/S2/S3 ('Log-normal with 5 dB standard deviation, iid across all links'); assumption pending human review", status: assumption}
+  indoor_user_percentage: {value: "TBD", unit: "%", source: "[0980] '4 - Outdoor Large BSS Scenario' Channel Model TBD note: 'In case of UMi channel model, M.2135-1 defines that 50% of user are indoor users... need to decide which percentage' — NOT decided in the doc; not needed for the geometry/drop batch (statistical-model parameter for the channel stage); OPEN_QUESTIONS entry, pending human decision", status: assumption}
+
+channel:                # Stage-4 RT channel generation (tgax/rt/channels.py)
+  f_center_ghz:         {value: 5, unit: GHz, source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency: '5GHz: all BSSs are using the same 80MHz channel'; 2.4 GHz option ('All BSSs are 20MHz BSS on same channel') kept as alternative; 5 GHz @ 80 MHz chosen (consistent with S1/S2/S3, human decision 2026-12-18 pattern)", status: verified}
+  n_subcarriers:        {value: 1024, unit: "-", source: "fork helper/sionna-utils.h:112-114 getFFTSize(WIFI_STANDARD_80211ax, 80 MHz) = 256*(80/20) = 1024", status: verified}
+  subcarrier_spacing_hz: {value: 78125, unit: Hz, source: "fork helper/sionna-utils.h:139-141 getSubcarrierSpacing(WIFI_STANDARD_80211ax) = 78125 Hz; default helper/sionna-helper.cc:36", status: verified}
+  cir_sampling_frequency_ghz: {value: 1, unit: GHz, source: "fork ns3sionna_server.py:471,871 paths.cir(sampling_frequency=1e9, normalize_delays=False)", status: verified}
+  rt_max_depth:         {value: 5, unit: "-", source: "fork ns3sionna_server.py:82 rt_max_depth (rt_fast=False, 'realistic but slow' profile)", status: verified}
+  rt_samples_per_src:   {value: 1000000, unit: "-", source: "fork ns3sionna_server.py:83 rt_samples_per_src", status: verified}
+  tx_antenna_pattern:   {value: "tr38901", unit: "-", source: "fork mimo_data_contract.py:72-79 TX_ARRAY_DEFAULTS pattern", status: verified}
+  rx_antenna_pattern:   {value: "dipole", unit: "-", source: "fork mimo_data_contract.py:81-88 RX_ARRAY_DEFAULTS pattern", status: verified}
+  antenna_spacing:      {value: 0.5, unit: "lambda", source: "fork mimo_data_contract.py:72-88 TX/RX_ARRAY_DEFAULTS vertical/horizontal_spacing = 0.5", status: verified}
+
+nodes:
+  stas_per_ap:            {value: 50, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' Number of STA: 'N=50' (unbracketed = mandatory) / '[N1=50]' (bracketed = all HEW); bracket convention: N1 = N = 50, all-HEW population; human review pending", status: verified}
+  ap_height_m:            {value: 10, unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' APs location: 'Place APs on the center of each hexagon. Antenna height 10 m.'", status: verified}
+  sta_height_m:           {value: 1.5, unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' STAs location: 'STA antenna height 1.5 m.'", status: verified}
+  min_sta_ap_distance_m:  {value: 10, unit: m, source: "[0980] '4 - Outdoor Large BSS Scenario' STAs location: 'STAs are placed randomly (uniform distribution) within the 19 cell area, at a minimum X-Y distance of 10 m from every AP'", status: verified}
+  node_placement:         {value: "STA xy uniform within the 19-cell area, >= 10 m X-Y from every AP; AP at hexagon centre", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' STAs location / APs location (quoted above)", status: verified}
+  association:            {value: "strongest-AP (X=100, Y=0, Z=0), distance-based pathloss + shadowing", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' STAs location: 'STA identifies AP from which it receives the highest power (based on distance-based pathloss and shadowing)...'; MAC/Association: '[X=100, Y=0, Z=0]'", status: verified}
+
+phy:
+  ap_tx_power_dbm:      {value: 20, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'AP TX Power: 20 dBm per antenna'", status: verified}
+  sta_tx_power_dbm:     {value: 15, unit: dBm, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'STA TX Power: 15 dBm per antenna'", status: verified}
+  noise_figure_db:      {value: 7,  unit: dB, source: "[0980] 'Common Parameters for all simulation Scenarios' PHY: 'Noise Figure: 7dB'", status: verified}
+  bandwidth_mhz:        {value: 80, unit: MHz, source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency, BW and primary channels: '5GHz: all BSSs are using the same 80MHz channel [Same Primary channel]'", status: verified}
+  carrier_ghz:          {value: 5,  unit: GHz, source: "same as channel.f_center_ghz ([0980] '4 - Outdoor Large BSS Scenario' MAC / Center frequency)", status: verified}
+  ap_tx_antennas:       {value: 2, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'AP #of TX antennas: All APs with [2] or all APs with 4'; [2] = calibration default (bracket convention); human review pending", status: verified}
+  ap_rx_antennas:       {value: 2, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'AP #of RX antennas: All APs with [2] or all APs with 4' (same as TX)", status: verified}
+  sta_tx_antennas:      {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'STA #of TX antennas: All STAs with [1] or all STAs with 2'; [1] = calibration default (bracket convention); human review pending", status: verified}
+  sta_rx_antennas:      {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'STA #of RX antennas: All STAs with [1] or all STAs with 2' (same as TX)", status: verified}
+  ap_antenna_gain_dbi:  {value: 0,  unit: dBi, source: "[0980] 'Common Parameters' PHY: 'AP antenna gain: +0dBi'", status: verified}
+  sta_antenna_gain_dbi: {value: -2, unit: dBi, source: "[0980] 'Common Parameters' PHY: 'STA antenna gain: -2dBi'", status: verified}
+  mcs:                  {value: 0,  unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: '[use MCS0 for all transmissions] or [use MCS7 for all transmissions]'; MCS0 chosen (bracket convention + consistent with S1/S2/S3, human decisions 2026-12-18); human review pending", status: verified}
+  gi:                   {value: "long", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' PHY: 'GI: Long'", status: verified}
+  bss_channels_80mhz:   {value: 1, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC: 'Frequency reuse 1 is used... all BSSs are using the same 80MHz channel [Same Primary channel]' -> ONE shared 80 MHz channel (reuse 1); contrast S1/S3 (3 channels, reuse 3)", status: verified}
+
+mac:
+  access_protocol:      {value: "EDCA default per traffic class", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Access protocol parameters: '[EDCA with default EDCA Parameters set]'", status: verified}
+  max_retries:          {value: 10, unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC: 'Max # of retries: 10'", status: verified}
+  rts_cts:              {value: "off", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC: 'RTS/CTS Threshold: [no RTS/CTS]'", status: verified}
+  aggregation:          {value: "A-MPDU, immediate BA, no A-MSDU", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC: '[A-MPDU / max aggregation size / BA window size, No A-MSDU, with immediate BA]'; max aggregation size / BA window not specified in the doc — ns-3 defaults apply (docs/OPEN_QUESTIONS.md)", status: verified}
+  beacon:               {value: "280 octets @ 6 Mbps every 100 TU (5 GHz)", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' traffic table, MGMT D8 row: '280 octets long Beacon frame @ 1 Mbps in 2.4 GHz/ @ 6 Mbps in 5 GHz is transmitted every 100 TUs'", status: verified}
+  management_entity:    {value: "all APs same management entity", unit: "-", source: "[0980] '4 - Outdoor Large BSS Scenario' MAC / Management: 'It is allowed to assume that all APs belong to the same management entity'", status: verified}
+
+traffic:
+  model:                {value: "full_buffer", unit: "-", source: "[0980] '1 - Residential Scenario' Traffic model: 'For Calibration: Use full buffer traffic' (same calibration convention as S1/S2/S3); the S4 performance mix D1-D8/U1-U4 ([0980] '4 - Outdoor Large BSS Scenario' traffic table, models from [0571] Appendix 2) is deferred to the performance runs, as for S1/S3; human decision 2026-12-18 pattern", status: assumption}
+  direction:            {value: "DL", unit: "-", source: "consistent with S1/S2/S3 traffic.direction ([0980] S1: 'Downlink only or Uplink only'; DL chosen as baseline default, assumption pending human review)", status: assumption}
+
+sim:
+  duration_s:           {value: 10, unit: s, source: "[0571] 'System Simulation – High Level Description': 'Multiple transmission events with typical aggregate duration 1-10[sec] beyond a warm-up time'; upper end of documented range chosen (same as S1/S2/S3)", status: verified}
+  warmup_s:             {value: 1, unit: s, source: "[0571] 'System Simulation – High Level Description': warm-up period, no fixed value; same assumption as S1/S2/S3 (docs/ASSUMPTIONS.md)", status: assumption}
+  drops:                {value: 1, unit: "-", source: "[0571] 'System Simulation – High Level Description': 'a system simulation is comprised of multiple drops'; x left open by [0571] Box 1; same convention as S1/S2/S3 (sweep over seeds/drops), assumption", status: assumption}
