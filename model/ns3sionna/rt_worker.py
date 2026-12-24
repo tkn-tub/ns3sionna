@@ -19,7 +19,12 @@ def _serve(connection, factory):
     with connection:
         try:
             session = factory()
-            connection.send((True, b""))
+            # Handshake doubles as a one-shot backend report: the factory may
+            # attach a JSON-serialisable ``backend`` (e.g. the worker's Mitsuba
+            # variant / GPU flag). The supervisor stores it for the dashboard;
+            # a factory without one reports None (fail-soft, unchanged wire
+            # replay/restore behaviour).
+            connection.send((True, getattr(session, "backend", None)))
             while True:
                 request = connection.recv_bytes()
                 if request[:1] == b"\x01":
@@ -57,6 +62,7 @@ class ReplayWorker:
         self._connection = None
         self._closed = False
         self.restarts = 0
+        self._backend = None
 
     def _receive(self):
         try:
@@ -81,7 +87,12 @@ class ReplayWorker:
             child.close()
         self._process = process
         self._connection = parent
-        self._receive()
+        self._backend = self._receive()
+
+    @property
+    def backend(self):
+        """Backend report from the worker's startup handshake (or None)."""
+        return self._backend
 
     def _exchange(self, request, *, restore=False):
         try:

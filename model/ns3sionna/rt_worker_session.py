@@ -65,6 +65,12 @@ class SessionFactory:
             np.random.set_state(rng_state)
 
         dispatch.restore = restore
+        # Report the measured RT backend to the supervisor's startup handshake
+        # so the dashboard can show GPU/CPU without guessing (design rule:
+        # only generically known / measured values). env.rt_backend / env.uses_gpu
+        # come from the worker's Mitsuba variant (ns3sionna_server.SionnaEnv).
+        dispatch.backend = {"rt_backend": getattr(env, "rt_backend", None),
+                            "uses_gpu": getattr(env, "uses_gpu", None)}
         return dispatch
 
 
@@ -73,6 +79,17 @@ class IsolatedSession:
         self.resource_limits = ResourceLimits()
         self.checkpoint_only = factory.static_checkpoint or factory.mobility_checkpoint
         self.worker = ReplayWorker(factory, timeout=timeout, max_journal_bytes=max_journal_bytes)
+
+    @property
+    def backend(self):
+        """RT backend report from the worker handshake (None until first start).
+
+        Populated by the worker's startup handshake (see rt_worker._serve); the
+        dashboard reads it via RouterDashboard.opened to surface the measured
+        GPU/CPU ray-tracing backend. Available after the first request (which
+        lazily starts the worker), i.e. once init_simulation_env succeeded.
+        """
+        return self.worker.backend
 
     def init_simulation_env(self, init):
         request = message_pb2.Wrapper()

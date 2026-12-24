@@ -273,7 +273,8 @@ def main():
                                  "dashboard and RT-preset patches")
                 router.dashboard = RouterDashboard(args.bind,
                                                    model_folder=args.model_folder,
-                                                   rt_mode_control=not isolated)
+                                                   rt_mode_control=not isolated,
+                                                   rt_fast=args.rt_fast)
                 router.dashboard.start(args.dashboard_port)
             print(f"Sionna ROUTER ready at {args.bind}", flush=True)
             try:
