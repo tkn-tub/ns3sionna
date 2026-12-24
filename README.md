@@ -97,7 +97,9 @@ python -u ns3sionna_router.py --bind tcp://127.0.0.1:5556 --rt-fast
 
 Pass `--serverUrl=tcp://127.0.0.1:5556` to each live example that exposes
 `serverUrl`, such as `example-sumimo-sionna.sh`.
-The shared endpoint handles one ray-tracing request at a time.
+The shared endpoint handles one ray-tracing request at a time. By default,
+ray tracing runs in an isolated worker with session checkpointing. See the
+[RT worker recovery guide](doc/rt-worker-recovery.md) for mode selection and limits.
 
 ## MIMO PHY abstraction
 
