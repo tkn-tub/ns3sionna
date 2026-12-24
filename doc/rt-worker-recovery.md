@@ -1,0 +1,88 @@
+# RT worker recovery prototype
+
+The opt-in ROUTER worker runs one spawned process per session. The ROUTER stays
+serial and retains the existing ZeroMQ envelopes. Only the worker initializes
+the CUDA backend. The existing in-process path remains the default.
+
+Start the experimental endpoint from `model/ns3sionna` with
+`python -u ns3sionna_router.py --isolated-worker --rt-fast`.
+Use `--worker-timeout` and `--worker-journal-bytes` to cap each response wait
+and each session's request journal. Worker isolation currently supports the
+standard RT flags. The dashboard and numerical RT presets use the in-process
+path.
+
+The parent retains the successful SimInit and subsequent successful channel
+requests. On worker loss it starts a fresh process, replays that journal in
+order, discards replay responses and retries the in-flight request once. On
+failed recovery the session is closed and the ROUTER returns an error ACK.
+Journal capacity is bounded and replay cost grows with session length. The
+journal is lost if the supervisor exits, and this prototype checkpoints no ns-3
+state. Replay assumes deterministic request handling with unchanged scene
+assets and software. A device-wide failure can still prevent recovery. The ns-3
+client timeout must allow the initial attempt, replay and retry.
+
+Run the synthetic worker tests from the repository root:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=model/ns3sionna \
+  python -m unittest discover -s model/ns3sionna/tests -p test_rt_worker.py -v
+```
+
+## Static checkpoint
+
+Add `--static-checkpoint` to `--isolated-worker` for constant-position nodes
+with explicit position-based P2P or P2MP. The checkpoint consists of the
+accepted SimInit. The replacement worker reloads the scene and reconstructs
+the fixed nodes, arrays and RT seed. Channel calculations take their timestamp
+from the request and do not need previous CFR requests in this mode.
+The general replay path remains available for other sessions.
+
+`model/ns3sionna/tests/check_static_checkpoint.py` compares serialized CFR
+responses at three times on the CUDA backend. At the middle request the
+fault-injected worker computes CFR and exits before returning it. The test
+requires one restart and checks responses before, during and after recovery. The
+absolute limits are 1e-6 per complex CFR coefficient and 1e-6 dB for
+wideband loss, based on the CUDA and LLVM measurements for this fixture.
+All remaining fields are compared exactly. This tests the isolated session adapter. A running ns-3 client and
+device-wide CUDA failures are separate integration cases.
+
+## Mobility and lookahead checkpoint
+
+Use `--isolated-worker --mobility-checkpoint` for position-based P2P, P2MP or
+lookahead. After a successful CFR calculation, the worker sends the response
+and a snapshot of the committed clock, node mobility models (including
+bounded histories and per-node random generators) and NumPy's legacy RNG state.
+The supervisor keeps the latest snapshot in RAM. On restart it sends SimInit,
+restores the snapshot and retries only the interrupted request.
+
+Lookahead uses temporary prediction clones and restores committed motion
+before the snapshot is taken. Forecasts from completed requests remain with
+the ns-3 client. The worker does not need to reconstruct or rerun those
+forecasts. Temporary radio objects are rebuilt from the next request.
+Snapshot copying and serialization add per-response overhead. The private
+local IPC link to the spawned worker is the only path for serialized
+Python checkpoint data.
+
+## Validated runs on ai1
+
+The native ns-3.40 client was built from ns3sionna
+`f370061e37bf6eb1c4a9730f0aeba10a548e0381`. The prototype used Python
+3.12.16, Sionna RT 2.2.0, Mitsuba 3.9.1 and the H100 CUDA backend.
+
+- Static P2P recovered after one injected worker exit. The CUDA and LLVM
+  controls exhibited small numerical differences. The fixture uses an
+  absolute complex CFR tolerance of 1e-6 and an absolute wideband loss
+  tolerance of 1e-6 dB. The remaining fields are compared exactly.
+- Moving P2MP and four-step lookahead matched their controls within those
+  limits. In both tests the worker computed requests at 1, 2, 2 and 3 ms.
+  The second computation at 2 ms followed the single injected exit.
+- The native Munich example completed a two-second simulation with a moving
+  station. The test capped the client-delegated lookahead depth at four.
+  A worker exit was injected after computing the four-step request at
+  1,623,100,126 ns and before sending its response. The replacement worker
+  retried that request, then computed four later requests. None of the 14
+  prior CFR requests was repeated. ns-3 received two 1024-byte UDP packets
+  after recovery and closed the session normally.
+
+The native logs and worker trace are in
+`/scratch/zubow/ns3sionna-2.0/native-mobility-build/live-lookahead/` on ai1.

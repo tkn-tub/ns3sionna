@@ -13,6 +13,7 @@ from google.protobuf.message import DecodeError
 import zmq
 
 from common import message_pb2
+from rt_worker_session import IsolatedSession, SessionFactory
 
 
 @dataclass
@@ -57,7 +58,7 @@ class SessionRouter:
 
     @staticmethod
     def release(env):
-        if hasattr(env, "scene"):
+        if isinstance(env, IsolatedSession) or hasattr(env, "scene"):
             env.release()
 
     def expire(self):
@@ -176,24 +177,45 @@ def main():
                     help="Use a numerical RT preset on servers with TGax patch 005")
     parser.add_argument("--dashboard", action="store_true")
     parser.add_argument("--dashboard-port", type=int, default=8080)
+    parser.add_argument("--isolated-worker", action="store_true")
+    checkpoints = parser.add_mutually_exclusive_group()
+    checkpoints.add_argument("--static-checkpoint", action="store_true")
+    checkpoints.add_argument("--mobility-checkpoint", action="store_true")
+    parser.add_argument("--worker-timeout", type=float, default=30)
+    parser.add_argument("--worker-journal-bytes", type=int, default=16 * 1024 * 1024)
     args = parser.parse_args()
     if args.max_sessions < 1 or not 0 < args.idle_timeout < float("inf"):
         parser.error("session count and idle timeout must be positive and finite")
 
-    from ns3sionna_server import SionnaEnv   # Imports Sionna before Mitsuba.
-    import mitsuba
+    if (args.static_checkpoint or args.mobility_checkpoint) and not args.isolated_worker:
+        parser.error("Checkpoint modes require --isolated-worker")
+    if args.isolated_worker:
+        if args.dashboard or args.rt_mode is not None:
+            parser.error("--isolated-worker does not support the dashboard or --rt-mode")
+        if not 0 < args.worker_timeout < float("inf") or args.worker_journal_bytes < 1:
+            parser.error("worker timeout and journal limit must be positive and finite")
+        session_factory = SessionFactory(args.model_folder, args.rt_fast, args.static_checkpoint,
+                                         args.mobility_checkpoint)
 
-    if mitsuba.variant() != "cuda_ad_mono_polarized":
-        parser.error(f"CUDA ray tracing required, got {mitsuba.variant()}")
-    print(f"Mitsuba variant: {mitsuba.variant()}", flush=True)
+        def factory():
+            return IsolatedSession(session_factory, timeout=args.worker_timeout,
+                                   max_journal_bytes=args.worker_journal_bytes)
+    else:
+        from ns3sionna_server import SionnaEnv   # Imports Sionna before Mitsuba.
+        import mitsuba
 
-    options = dict(model_folder=args.model_folder, rt_fast=args.rt_fast,
-                   default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
-    if args.rt_mode is not None:
-        if not hasattr(SionnaEnv, "set_rt_mode"):
-            parser.error("--rt-mode requires the TGax RT-preset patches")
-        options["rt_mode"] = args.rt_mode
-    router = SessionRouter(lambda: SionnaEnv(**options), max_sessions=args.max_sessions,
+        if mitsuba.variant() != "cuda_ad_mono_polarized":
+            parser.error(f"CUDA ray tracing required, got {mitsuba.variant()}")
+        print(f"Mitsuba variant: {mitsuba.variant()}", flush=True)
+
+        options = dict(model_folder=args.model_folder, rt_fast=args.rt_fast,
+                       default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
+        if args.rt_mode is not None:
+            if not hasattr(SionnaEnv, "set_rt_mode"):
+                parser.error("--rt-mode requires the TGax RT-preset patches")
+            options["rt_mode"] = args.rt_mode
+        factory = lambda: SionnaEnv(**options)
+    router = SessionRouter(factory, max_sessions=args.max_sessions,
                            idle_timeout=args.idle_timeout)
     with zmq.Context() as context:
         with context.socket(zmq.ROUTER) as socket:
