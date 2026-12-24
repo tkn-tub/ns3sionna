@@ -40,10 +40,10 @@ class SessionFactory:
                 ):
                     raise ValueError("Static checkpoint requires fixed positions and explicit position-based P2P or P2MP")
                 if self.mobility_checkpoint and (
-                    init.mode not in (SionnaEnv.MODE_P2P, SionnaEnv.MODE_P2MP, SionnaEnv.MODE_P2MP_LAH)
+                    init.mode not in (-1, SionnaEnv.MODE_P2P, SionnaEnv.MODE_P2MP, SionnaEnv.MODE_P2MP_LAH)
                     or init.time_evo_model != "position"
                 ):
-                    raise ValueError("Mobility checkpoint requires explicit position-based P2P, P2MP or lookahead")
+                    raise ValueError("Mobility checkpoint requires position-based P2P, P2MP or lookahead")
                 success, detail = env.init_simulation_env(init)
                 if not success:
                     raise RuntimeError(detail)

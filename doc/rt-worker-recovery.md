@@ -1,17 +1,18 @@
 # RT worker recovery prototype
 
-The opt-in ROUTER worker runs one spawned process per session. The ROUTER stays
+By default, the ROUTER runs one spawned process per session. The ROUTER stays
 serial and retains the existing ZeroMQ envelopes. Only the worker initializes
-the CUDA backend. The existing in-process path remains the default.
+the CUDA backend for standard runs. The dashboard and numerical RT presets
+select the in-process path for compatibility.
 
 Start the experimental endpoint from `model/ns3sionna` with
-`python -u ns3sionna_router.py --isolated-worker --rt-fast`.
+`python -u ns3sionna_router.py --rt-fast`.
 Use `--worker-timeout` and `--worker-journal-bytes` to cap each response wait
 and each session's request journal. Worker isolation currently supports the
-standard RT flags. The dashboard and numerical RT presets use the in-process
-path.
+standard RT flags. Use `--in-process` for direct RT or `--replay` for
+request-journal recovery.
 
-The parent retains the successful SimInit and subsequent successful channel
+In `--replay` mode, the parent retains the successful SimInit and subsequent successful channel
 requests. On worker loss it starts a fresh process, replays that journal in
 order, discards replay responses and retries the in-flight request once. On
 failed recovery the session is closed and the ROUTER returns an error ACK.
@@ -30,7 +31,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=model/ns3sionna \
 
 ## Static checkpoint
 
-Add `--static-checkpoint` to `--isolated-worker` for constant-position nodes
+Use `--static-checkpoint` for constant-position nodes
 with explicit position-based P2P or P2MP. The checkpoint consists of the
 accepted SimInit. The replacement worker reloads the scene and reconstructs
 the fixed nodes, arrays and RT seed. Channel calculations take their timestamp
@@ -48,7 +49,7 @@ device-wide CUDA failures are separate integration cases.
 
 ## Mobility and lookahead checkpoint
 
-Use `--isolated-worker --mobility-checkpoint` for position-based P2P, P2MP or
+The default `--mobility-checkpoint` mode supports position-based P2P, P2MP or
 lookahead. After a successful CFR calculation, the worker sends the response
 and a snapshot of the committed clock, node mobility models (including
 bounded histories and per-node random generators) and NumPy's legacy RNG state.
