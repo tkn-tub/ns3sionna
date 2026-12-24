@@ -87,3 +87,30 @@ The native ns-3.40 client was built from ns3sionna
 
 The native logs and worker trace are in
 `/scratch/zubow/ns3sionna-2.0/native-mobility-build/live-lookahead/` on ai1.
+
+## Steady-state checkpoint overhead
+
+Six paired runs on the ai1 H100 compared an isolated worker with request
+journaling against an isolated worker with mobility checkpointing, using
+prototype commit `d4d3b4d`. The two-second native Munich simulation used a
+moving station, seed 1 and four lookahead steps. Run order alternated within
+the pairs. No worker exit was injected. Every run completed 19 CFR requests
+and delivered five UDP packets totaling 5,120 bytes.
+
+| Metric | Request journal | Mobility checkpoint |
+| --- | ---: | ---: |
+| Median ns-3 wall time | 4.91 s | 4.79 s |
+| Median of per-run median CFR latencies | 67.58 ms | 68.36 ms |
+| Serialized checkpoint size | — | 6,159 B median, 8,103 B maximum |
+
+The median paired increase in per-run median CFR latency was 0.37 ms
+(range −1.97 to +4.93 ms). As a sensitivity check, excluding the first pair
+increased that estimate to 1.29 ms. The first journal run took 17.26 s.
+The median paired wall-time difference was −0.11 s across all pairs and
++0.19 s across pairs 2–6. This small, variable sample does not establish a
+steady-state wall-time penalty or a recovery-time estimate.
+
+Raw summaries and per-request timing traces are on ai1 under
+`/scratch/zubow/ns3sionna-2.0/checkpoint-overhead-d4d3b4d/`.
+See `results.json` for the 12 run summaries and `pair-*/cfr-latency.jsonl`
+for request latencies and checkpoint sizes.
