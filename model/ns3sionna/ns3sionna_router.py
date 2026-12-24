@@ -53,7 +53,10 @@ class SessionRouter:
         session = self.sessions.pop(peer)
         self.event(event, session)
         if self.dashboard is not None:
-            self.dashboard.closed(session.number)
+            try:
+                self.dashboard.closed(session.number)
+            except Exception:
+                logging.exception("Dashboard close hook failed (non-fatal)")
         self.release(session.env)
 
     @staticmethod
@@ -77,7 +80,12 @@ class SessionRouter:
         env = None
         try:
             env = self.factory()
-            collector = self.dashboard.prepare(env) if self.dashboard is not None else None
+            collector = None
+            if self.dashboard is not None:
+                try:
+                    collector = self.dashboard.prepare(env)
+                except Exception:
+                    logging.exception("Dashboard prepare failed (non-fatal)")
             ok, error = env.init_simulation_env(init)
             if not ok:
                 self.release(env)
@@ -86,7 +94,10 @@ class SessionRouter:
             self.next_number += 1
             self.sessions[peer] = session
             if collector is not None:
-                self.dashboard.opened(session.number, init.scene_fname, env, collector)
+                try:
+                    self.dashboard.opened(session.number, init, env, collector)
+                except Exception:
+                    logging.exception("Dashboard open hook failed (non-fatal)")
             self.event("open", session, scene=init.scene_fname)
             return ack(True)
         except Exception as error:
@@ -102,12 +113,19 @@ class SessionRouter:
         try:
             reply = message_pb2.Wrapper()
             started = self.clock()
-            samples = session.env.compute_cfr(request, reply)
+            session.env.compute_cfr(request, reply)
             session.env.resource_limits.check(reply.ByteSize(), "reply_bytes")
             if self.dashboard is not None:
-                session.env._dashboard.collector.note_csi_request(
-                    samples, self.clock() - started, sim_time_ns=request.time,
-                    meta=getattr(session.env, "_last_csi_meta", None), num_samples=samples)
+                handle = getattr(session.env, "_dashboard", None)
+                if handle is not None:
+                    # Fail-soft: dashboard errors must never kill the session.
+                    # The reply protobuf carries links, positions and raw CFR,
+                    # so this also works for isolated-worker sessions whose
+                    # SionnaEnv lives in another process.
+                    try:
+                        handle.note_cfr(request, reply, self.clock() - started)
+                    except Exception:
+                        logging.exception("Dashboard note_cfr failed (non-fatal)")
             session.requests += 1
             if session.requests == 1:
                 self.event("first_cfr", session)
@@ -165,7 +183,7 @@ class SessionRouter:
                         self.close(peer, "undeliverable")
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="tcp://127.0.0.1:5556")
     parser.add_argument("--model-folder", default=str(Path(__file__).with_name("models")))
@@ -190,18 +208,34 @@ def main():
                              help="Restore a worker by replaying previous requests")
     parser.add_argument("--worker-timeout", type=float, default=30)
     parser.add_argument("--worker-journal-bytes", type=int, default=16 * 1024 * 1024)
+    return parser
+
+
+def resolve_execution_mode(args, parser):
+    """Return True when RT runs in an isolated worker.
+
+    ``--dashboard`` is orthogonal to the execution mode: the dashboard hooks
+    adapt to the session env (including the isolated-worker proxy), so the
+    dashboard no longer forces in-process mode. ``--rt-mode`` presets configure
+    the in-process server env, so they keep the ROUTER in-process.
+    """
+    rt_presets = args.rt_mode is not None
+    explicit_recovery = args.static_checkpoint or args.mobility_checkpoint or args.replay
+    isolated = args.isolated_worker or not (args.in_process or rt_presets)
+    if explicit_recovery and not isolated:
+        parser.error("Checkpoint and replay modes require an isolated worker")
+    if isolated and args.rt_mode is not None:
+        parser.error("--isolated-worker does not support --rt-mode")
+    return isolated
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if args.max_sessions < 1 or not 0 < args.idle_timeout < float("inf"):
         parser.error("session count and idle timeout must be positive and finite")
-
-    legacy_features = args.dashboard or args.rt_mode is not None
-    explicit_recovery = args.static_checkpoint or args.mobility_checkpoint or args.replay
-    isolated = args.isolated_worker or not (args.in_process or legacy_features)
-    if explicit_recovery and not isolated:
-        parser.error("Checkpoint and replay modes require an isolated worker")
+    isolated = resolve_execution_mode(args, parser)
     if isolated:
-        if args.dashboard or args.rt_mode is not None:
-            parser.error("--isolated-worker does not support the dashboard or --rt-mode")
         if not 0 < args.worker_timeout < float("inf") or args.worker_journal_bytes < 1:
             parser.error("worker timeout and journal limit must be positive and finite")
         session_factory = SessionFactory(args.model_folder, args.rt_fast, args.static_checkpoint,
@@ -233,10 +267,13 @@ def main():
             socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
             socket.bind(args.bind)
             if args.dashboard:
-                if not hasattr(SionnaEnv, "set_rt_mode"):
-                    parser.error("--dashboard requires the TGax dashboard and RT-preset patches")
                 from tgax.dashboard.router import RouterDashboard
-                router.dashboard = RouterDashboard(router.lock, args.bind)
+                if not isolated and not hasattr(SionnaEnv, "set_rt_mode"):
+                    parser.error("--dashboard in in-process mode requires the TGax "
+                                 "dashboard and RT-preset patches")
+                router.dashboard = RouterDashboard(router.lock, args.bind,
+                                                   model_folder=args.model_folder,
+                                                   rt_mode_control=not isolated)
                 router.dashboard.start(args.dashboard_port)
             print(f"Sionna ROUTER ready at {args.bind}", flush=True)
             try:
