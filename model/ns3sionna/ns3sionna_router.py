@@ -271,7 +271,7 @@ def main():
                 if not isolated and not hasattr(SionnaEnv, "set_rt_mode"):
                     parser.error("--dashboard in in-process mode requires the TGax "
                                  "dashboard and RT-preset patches")
-                router.dashboard = RouterDashboard(router.lock, args.bind,
+                router.dashboard = RouterDashboard(args.bind,
                                                    model_folder=args.model_folder,
                                                    rt_mode_control=not isolated)
                 router.dashboard.start(args.dashboard_port)
