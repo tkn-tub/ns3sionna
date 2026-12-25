@@ -1,7 +1,9 @@
 """Adapter from the ROUTER session API to an isolated RT worker."""
 
 from dataclasses import dataclass
+import json
 import pickle
+from threading import RLock
 
 import numpy as np
 
@@ -13,15 +15,14 @@ from rt_worker import CheckpointReply, ReplayWorker
 # RT/mobility config attributes reported to the supervisor's startup handshake.
 # Mirrors tgax.dashboard.router._REPORTED_RT_MOBILITY_ATTRS (the two trees are
 # deployed together; keep the lists in sync). These are set in SionnaEnv.__init__
-# and, in the current phase-2 build (no worker control channel yet), never change
-# during a run, so the one-shot handshake carries them — no status channel needed.
+# and carried once by the one-shot startup handshake.
 #
 # rt_mode is the INITIAL bundle (1=fast / 2=normal / 3=ultra) chosen at init from
-# --rt_fast (or an explicit rt_mode). Once the phase-3 worker control channel
-# lands, set_rt_mode() can change the ACTIVE rt_mode (and the depth/samples/flags
-# it derives) between CSI requests; that live value is then reported by the
-# status channel and supersedes this initial one. Until then the initial value
-# is the only value, so reporting it here is accurate.
+# --rt_fast (or an explicit rt_mode). The phase-3 control channel (ReplayWorker.control,
+# "\x02" prefix) can switch the ACTIVE bundle between CSI requests; IsolatedSession.
+# set_rt_mode mirrors the acked value locally and journals the command, so a worker
+# restart re-applies it. The handshake still reports the INITIAL value — after a
+# runtime switch the dashboard's live view is updated from the setter's ack.
 #
 # Reported via getattr(..., None) so an old env copy missing one (e.g.
 # rt_max_num_paths_per_src before patch 007) degrades to None -> the dashboard
@@ -92,18 +93,34 @@ class SessionFactory:
             env.sim_time, env.node_info, rng_state = pickle.loads(state)
             np.random.set_state(rng_state)
 
+        def control(payload):
+            # "\x02" control command (rt_worker._serve): JSON {"mode": N}.
+            # Applies the RT preset bundle at runtime (SionnaEnv.set_rt_mode,
+            # strict validation) and acks with the effective preset. Errors
+            # become an error ack instead of an exception: a raised error in
+            # _serve turns into (False, ...), which ReplayWorker treats as a
+            # session-poisoning rejection — a bad dashboard value must not
+            # restart the worker. The ack carries the worker's own preset
+            # (name + bundle), so the supervisor never fabricates a label.
+            try:
+                mode = json.loads(payload)["mode"]
+                preset = env.set_rt_mode(mode)
+                return json.dumps({"ok": True, "mode": mode,
+                                   "preset": preset}).encode()
+            except Exception as error:
+                return json.dumps({"ok": False, "error": str(error)}).encode()
+
         dispatch.restore = restore
+        dispatch.control = control
         # Report the measured RT backend AND the RT/mobility config to the
         # supervisor's startup handshake so the dashboard shows real values
         # instead of "—" (design rule: only generically known / measured
         # values). env.rt_backend / env.uses_gpu come from the worker's Mitsuba
         # variant; the config bundle from SionnaEnv.__init__ (rt_mode, depth,
         # samples, parallel links, render flags, mobility bbox / history limit).
-        # In this phase-2 build these are static per run, so the one-shot
-        # handshake carries them (rt_mode included as the initial bundle). The
-        # ACTIVE rt_mode after a runtime set_rt_mode() switch is runtime state
-        # for the phase-3 status channel; until that lands the initial value is
-        # the only value.
+        # The handshake carries the INITIAL values; the control channel (above)
+        # switches the bundle at runtime and IsolatedSession mirrors the acked
+        # rt_mode for the dashboard's live view.
         dispatch.backend = {
             "rt_backend": getattr(env, "rt_backend", None),
             "uses_gpu": getattr(env, "uses_gpu", None),
@@ -118,6 +135,27 @@ class IsolatedSession:
         self.resource_limits = ResourceLimits()
         self.checkpoint_only = factory.static_checkpoint or factory.mobility_checkpoint
         self.worker = ReplayWorker(factory, timeout=timeout, max_journal_bytes=max_journal_bytes)
+        # Serializes every exchange with THIS session's worker (init /
+        # compute_cfr / set_rt_mode). Each IsolatedSession owns its own
+        # ReplayWorker (the per-session factory spawns a fresh worker
+        # process), and the worker pipe is strictly request/response, so the
+        # exchanges must not interleave. CSI requests run on the router thread
+        # under SessionManager.lock; the dashboard setter runs on the HTTP
+        # thread and does NOT hold that lock. This session lock is what
+        # serializes the two on the shared pipe. Lock order: the router thread
+        # takes this lock WHILE holding SessionManager.lock; the setter takes
+        # only this lock (after releasing the dashboard lock, see
+        # RouterDashboard._rt_mode_setter). Nothing takes them in the reverse
+        # order, so there is no deadlock cycle — the setter's worker.control is
+        # fast (a mode number, no GPU) and the worker services it independently
+        # of the router lock.
+        self._lock = RLock()
+        # Local mirror of the worker's ACTIVE rt_mode: None until the startup
+        # handshake / first init, then the initial bundle from the worker's
+        # config report, updated on every acked control switch. The dashboard
+        # reads it for the live view; the worker itself stays the source of
+        # truth (the mirror only exists because the handshake is one-shot).
+        self.rt_mode = None
 
     @property
     def backend(self):
@@ -133,14 +171,46 @@ class IsolatedSession:
     def init_simulation_env(self, init):
         request = message_pb2.Wrapper()
         request.sim_init_msg.CopyFrom(init)
-        self.worker.request(request.SerializeToString())
+        with self._lock:
+            self.worker.request(request.SerializeToString())
         return True, ""
 
     def compute_cfr(self, request, reply):
         wrapper = message_pb2.Wrapper()
         wrapper.channel_state_request.CopyFrom(request)
-        reply.ParseFromString(self.worker.request(
-            wrapper.SerializeToString(), remember=not self.checkpoint_only))
+        # Holds the session lock across the (GPU-length) worker exchange so a
+        # concurrent dashboard set_rt_mode cannot interleave on the pipe; the
+        # router already serializes CSI requests via SessionManager.lock, this
+        # adds the control channel to the same critical section.
+        with self._lock:
+            reply.ParseFromString(self.worker.request(
+                wrapper.SerializeToString(), remember=not self.checkpoint_only))
+
+    def set_rt_mode(self, mode):
+        """Switch the worker's RT parameter bundle at runtime (control channel).
+
+        Sends a ``\\x02`` control command; the worker applies
+        ``SionnaEnv.set_rt_mode`` (strict validation) and acks with the
+        effective preset. The command is journaled (ReplayWorker.control), so
+        a worker crash re-applies it after journal replay — rt_mode survives a
+        restart (the checkpoint restore that follows the replay never carries
+        rt_mode). On the ack the local mirror is updated so the dashboard's
+        live view shows the ACTIVE bundle instead of the initial one from the
+        startup handshake. Returns the worker's acked preset dict (name +
+        bundle) — the confirmation the dashboard control endpoint renders.
+
+        An invalid mode is rejected by the worker as an error ack and raised
+        here as RuntimeError WITHOUT touching the mirror or the journal; the
+        session stays usable (the worker never saw a state change).
+        """
+        with self._lock:
+            reply = json.loads(self.worker.control(
+                json.dumps({"mode": mode}).encode()))
+            if not reply.get("ok"):
+                raise RuntimeError(reply.get("error") or
+                                   "worker rejected the rt_mode control command")
+            self.rt_mode = reply["mode"]
+            return reply["preset"]
 
     def release(self):
         self.worker.close()

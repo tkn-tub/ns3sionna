@@ -216,8 +216,13 @@ def resolve_execution_mode(args, parser):
 
     ``--dashboard`` is orthogonal to the execution mode: the dashboard hooks
     adapt to the session env (including the isolated-worker proxy), so the
-    dashboard no longer forces in-process mode. ``--rt-mode`` presets configure
-    the in-process server env, so they keep the ROUTER in-process.
+    dashboard no longer forces in-process mode. ``--rt-mode`` is a STARTUP
+    flag that configures the in-process server env, so it keeps the ROUTER
+    in-process; the isolated worker takes its initial bundle from ``--rt-fast``
+    instead. Runtime rt_mode switching (the dashboard's RT-mode buttons) is a
+    separate concern and works for BOTH modes — in-process via
+    SionnaEnv.set_rt_mode, isolated via IsolatedSession.set_rt_mode over the
+    worker control channel — so it is not gated by this startup flag.
     """
     rt_presets = args.rt_mode is not None
     explicit_recovery = args.static_checkpoint or args.mobility_checkpoint or args.replay
@@ -225,7 +230,9 @@ def resolve_execution_mode(args, parser):
     if explicit_recovery and not isolated:
         parser.error("Checkpoint and replay modes require an isolated worker")
     if isolated and args.rt_mode is not None:
-        parser.error("--isolated-worker does not support --rt-mode")
+        parser.error("--isolated-worker does not support the startup --rt-mode flag "
+                     "(use --rt-fast for the initial bundle; runtime switching via the "
+                     "dashboard RT-mode buttons works for isolated workers)")
     return isolated
 
 
@@ -271,9 +278,15 @@ def main():
                 if not isolated and not hasattr(SionnaEnv, "set_rt_mode"):
                     parser.error("--dashboard in in-process mode requires the TGax "
                                  "dashboard and RT-preset patches")
+                # RT-mode runtime control is available for BOTH execution
+                # modes: in-process via SionnaEnv.set_rt_mode, isolated via
+                # IsolatedSession.set_rt_mode (the "\x02" worker control
+                # channel, journaled so a worker restart re-applies it). The
+                # startup --rt-mode flag remains in-process-only (see
+                # resolve_execution_mode); this is the runtime dashboard path.
                 router.dashboard = RouterDashboard(args.bind,
                                                    model_folder=args.model_folder,
-                                                   rt_mode_control=not isolated,
+                                                   rt_mode_control=True,
                                                    rt_fast=args.rt_fast)
                 router.dashboard.start(args.dashboard_port)
             print(f"Sionna ROUTER ready at {args.bind}", flush=True)
