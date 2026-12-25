@@ -101,6 +101,77 @@ _RT_PRESET_ATTRS = ("rt_max_depth", "rt_samples_per_src", "rt_los",
                     "rt_refraction", "rt_synthetic_array", "rt_diffraction",
                     "rt_edge_diffraction", "rt_diffraction_lit_region")
 
+# drjit CUDA arrays are indexed with 32-bit integers: one array with more
+# than 2^32 entries cannot be constructed ("jit_var_literal(): tried to
+# create an array with N entries, which exceeds the limit of 2^32 ==
+# 4294967296 entries"). The deterministic candidate generator (sionna.rt
+# sb_deterministic) allocates exactly
+#     max_depth * samples_per_src * num_sources * num_targets
+# entries for its candidate-hash array, where num_sources is 1 (the fixed TX
+# of the LAH path) and num_targets is look_ahead * receiver_count (one RX
+# placement per look-ahead state and receiver). Verified against sionna
+# 2.2.0 and the 2026-12-25 Munich demo rejection: preset ultra with 256
+# look-ahead states and 1 receiver needs 256 * 3e6 * 7 = 5,376,000,000 >
+# 2^32. The worker rejects such a request only after a full timeout /
+# restart / replay cycle, which tears the session down and aborts the ns-3
+# client; _clamp_lookahead_depth therefore reduces the effective depth
+# instead so the simulation keeps running (one warning per session).
+DRJIT_CUDA_INDEX_LIMIT = 2 ** 32
+
+
+class LahIndexLimitError(RuntimeError):
+    """A LAH request cannot fit the backend's flat-array index limit.
+
+    Raised when even a single look-ahead state exceeds the limit (too many
+    parallel receivers for the active RT preset -- clamping cannot save the
+    request), or as a backstop if the clamp formula ever drifts from the
+    solver's allocation. Typed and actionable instead of a cryptic drjit
+    dump from deep inside the worker.
+    """
+
+
+def clamp_lookahead_depth(look_ahead, receiver_count, samples_per_src, max_depth,
+                          index_limit=DRJIT_CUDA_INDEX_LIMIT):
+    """Largest look-ahead depth whose solver allocation fits ``index_limit``.
+
+    Pure function (no scene, no GPU, injectable limit) so the arithmetic is
+    unit-testable on CPU. The candidate-hash array holds
+    ``max_depth * samples_per_src * num_sources * num_targets`` entries with
+    ``num_sources == 1`` and ``num_targets == look_ahead * receiver_count``
+    (see DRJIT_CUDA_INDEX_LIMIT), so the request fits iff
+    ``look_ahead * receiver_count * samples_per_src * max_depth <= index_limit``.
+
+    Returns ``(effective_depth, clamped)``; ``clamped`` is True iff the depth
+    was reduced. Raises ``LahIndexLimitError`` if even one state per receiver
+    exceeds the limit, or if the clamped batch would still be over it (the
+    latter is unreachable with the current formula and guards against drift).
+    """
+    if look_ahead <= 0 or receiver_count <= 0:
+        raise ValueError("Look-ahead clamping needs positive depth and receivers")
+    if samples_per_src <= 0 or max_depth <= 0:
+        raise ValueError("Look-ahead clamping needs positive samples_per_src and max_depth")
+    per_target = samples_per_src * max_depth
+    # Total look-ahead states (depth x receivers) that fit the index limit,
+    # then the depth per receiver (floor, conservative).
+    max_depth_per_rx = (index_limit // per_target) // receiver_count
+    if max_depth_per_rx < 1:
+        raise LahIndexLimitError(
+            f"A single look-ahead state exceeds the {index_limit:,}-entry index "
+            f"limit: {receiver_count} receiver(s) x {samples_per_src:,} "
+            f"samples/source x max depth {max_depth} needs "
+            f"{receiver_count * per_target:,} entries. Reduce the RT preset "
+            f"(samples_per_src / max_depth) or the number of parallel links.")
+    effective = min(look_ahead, max_depth_per_rx)
+    if effective * receiver_count * per_target > index_limit:
+        # Unreachable with the allocation formula above; keep as a typed
+        # backstop so a future solver change fails cleanly, not in drjit.
+        raise LahIndexLimitError(
+            f"LAH clamping formula drifted from the solver allocation: "
+            f"{effective} depth x {receiver_count} receiver(s) x "
+            f"{per_target:,} entries/state exceeds the {index_limit:,}-entry "
+            f"index limit.")
+    return effective, effective < look_ahead
+
 
 class SionnaEnv:
 
@@ -131,6 +202,8 @@ class SionnaEnv:
         self._lookahead_current_states = 0
         self._lookahead_peak_states = 0
         self._prediction_nodes = 0
+        # One LAH index-limit warning per session (see _clamp_lookahead_depth).
+        self._lah_depth_clamp_warned = False
         self.resource_limits = resource_limits or ResourceLimits()
         self.model_folder = model_folder
         self.rt_fast = rt_fast
@@ -454,6 +527,39 @@ class SionnaEnv:
                 "prediction_nodes": prediction_nodes, "prediction_bytes": 48 * prediction_nodes}
 
 
+    def _clamp_lookahead_depth(self, look_ahead, receiver_count):
+        """Effective LAH depth for this request under the backend index limit.
+
+        GPU (CUDA) backends index drjit arrays with 32-bit integers, so an
+        over-large look-ahead batch is rejected by the worker only after a
+        full timeout / restart / replay cycle, which kills the session and
+        aborts the ns-3 client. Clamp the depth to the largest value whose
+        candidate-hash array fits 2^32 entries instead: the simulation keeps
+        running with a shorter look-ahead horizon (still valid results).
+        ``sub_mode`` itself is NOT mutated, so switching back to a cheaper
+        preset (e.g. normal) restores the full depth automatically. Warns
+        once per session. CPU backends have no 2^32 index limit (memory
+        pressure takes the existing worker recovery path), so they are not
+        clamped.
+        """
+        if not self.uses_gpu:
+            return look_ahead
+        effective, clamped = clamp_lookahead_depth(
+            look_ahead, receiver_count, self.rt_samples_per_src, self.rt_max_depth)
+        if clamped and not self._lah_depth_clamp_warned:
+            self._lah_depth_clamp_warned = True
+            needed = (look_ahead * receiver_count * self.rt_samples_per_src
+                      * self.rt_max_depth)
+            print(f'WARNING: LAH look-ahead depth reduced from {look_ahead} to '
+                  f'{effective}: with preset {RT_PRESETS[self.rt_mode]["name"]!r} '
+                  f'({self.rt_samples_per_src:,} samples/source, max depth '
+                  f'{self.rt_max_depth}) the request would need {needed:,} drjit '
+                  f'entries, exceeding the CUDA backend limit of 2^32 = '
+                  f'{DRJIT_CUDA_INDEX_LIMIT:,}. The simulation continues with '
+                  f'{effective} look-ahead states.', flush=True)
+        return effective
+
+
     def compute_cfr_with_lookahead(self, csi_req, reply_wrapper):
         """Forecast on history-free clones; every forecast exit restores committed motion."""
         node_ids = sorted(self.node_info)
@@ -502,6 +608,10 @@ class SionnaEnv:
 
         # compute look-ahead
         look_ahead = lookahead_depth(self.sub_mode, len(nodes_to_update) - 1)
+        # CUDA index-limit guard: clamp the depth before the mobility loop and
+        # the PathSolver call so the candidate-hash array fits 2^32 entries
+        # (warns once per session; the simulation continues either way).
+        look_ahead = self._clamp_lookahead_depth(look_ahead, len(nodes_to_update) - 1)
 
         print(f'compute CFR to #RX={len(nodes_to_update) - 1} with LAH={look_ahead}')
 

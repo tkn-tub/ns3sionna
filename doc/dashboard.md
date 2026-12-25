@@ -187,10 +187,14 @@ makes a good dashboard demo. Steps from a fresh checkout:
 
 Demo facts: uplink requests mostly fall back to mode 2 (mobile TX), about
 1% are mode-3 downlink LAH requests with 256-state look-ahead; seed = ns-3
-`RngSeedManager` 1. Known scale limit: switching to the ultra preset while
-a 256-state LAH request is in flight can exceed the drjit 2^32 index limit
-on CUDA backends (observed 2026-12-25); the ns-3 client treats the
-worker's rejection as fatal.
+`RngSeedManager` 1. Known scale limit: on CUDA backends the ultra preset's
+3,000,000 samples/source × max depth 7 leaves room for at most 204
+look-ahead states (drjit 2^32 flat-array index limit; a 256-state request
+under ultra was rejected only after a full worker timeout/restart/replay
+cycle, observed 2026-12-25). The server therefore clamps the effective
+look-ahead depth to the largest value that fits, warns once per session,
+and keeps simulating; `sub_mode` itself is unchanged, so switching back to
+the normal/fast preset restores the full 256 states automatically.
 
 ## Tests
 
