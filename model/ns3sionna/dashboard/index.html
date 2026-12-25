@@ -475,7 +475,6 @@ function renderConfig(cfg) {
   setCfgRow(dl, "scenario yaml", c.scenario_yaml);
   setCfgRow(dl, "scene file", c.scene_file);
   setCfgRow(dl, "mode", c.mode != null ? (MODES[c.mode] || c.mode) : null);
-  setCfgRow(dl, "sub_mode", c.sub_mode);
   setCfgRow(dl, "frequency", c.frequency_mhz != null ? c.frequency_mhz + " MHz" : null);
   setCfgRow(dl, "bandwidth", c.bandwidth_mhz != null ? c.bandwidth_mhz + " MHz" : null);
   setCfgRow(dl, "fft_size", c.fft_size);
