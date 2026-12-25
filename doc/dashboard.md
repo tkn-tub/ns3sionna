@@ -128,6 +128,70 @@ flag remains in-process-only; runtime switching is independent of it.
 | `dashboard/walls.py` | Scene wall silhouette from the Mitsuba XML (trimesh optional). |
 | `dashboard/snr_metric.py` | MI-based effective SNR mirroring the ns-3 SU-MIMO model (numpy optional). |
 
+## Demo: Munich mobility run
+
+The bundled Munich example (`examples/example-munich-mobility-sionna.cc`,
+SISO with one moving STA and one fixed AP, mode-3 P2MP with look-ahead)
+makes a good dashboard demo. Steps from a fresh checkout:
+
+1. **Build** ns-3.40 with `contrib/sionna` and examples enabled (README,
+   "Build the ns-3 module"):
+
+   ```bash
+   ./ns3 configure --enable-examples --enable-tests \
+       --enable-modules=sionna,wifi,internet,applications,buildings
+   ./ns3 build
+   ```
+
+2. **Python environment** with Sionna 2.2.0 (README, "Set up the Python
+   server"; `requirements_cpuonly.txt` on CPU-only hosts).
+
+3. **Start the ROUTER with the dashboard** (from
+   `contrib/sionna/model/ns3sionna`):
+
+   ```bash
+   python -u ns3sionna_router.py --bind tcp://127.0.0.1:5555 \
+       --rt-fast --mobility-checkpoint --dashboard --dashboard-port 8080
+   ```
+
+   `--rt-fast` selects preset 1 at startup; presets can be switched at
+   runtime from the dashboard. Wait for `Sionna ROUTER ready` and the
+   `[router-dashboard] listening` line. On a remote host, forward the
+   port first (`ssh -L 8080:127.0.0.1:8080 <host>`) and open
+   <http://localhost:8080>.
+
+4. **Start the demo** from the ns-3.40 root in a second terminal:
+
+   ```bash
+   build/contrib/sionna/examples/ns3.40-ns3sionna-example-munich-mobility-sionna-default \
+       --simDurationSec=120
+   ```
+
+   (equivalent to `./ns3 run example-munich-mobility-sionna
+   --simDurationSec=120`). The example connects to `tcp://localhost:5555`
+   and writes `example-munich-mobility-sionna-*.csv` into the working
+   directory.
+
+5. **Watch**: within a few seconds a `Session 1` tab appears (scene
+   `munich/munich.xml`, mode 3) with the LIVE badge. The cards fill in
+   from the first CSI requests; the node map shows STA 0
+   (RandomWalkMobility) and AP 1 (ConstantMobility) with trails; the
+   look-ahead card shows 256 states for genuine mode-3 LAH replies. The
+   RT-mode buttons switch presets at runtime ("takes effect with the next
+   CSI request").
+
+6. **End and review**: when the sim duration elapses the session closes;
+   its tab stays available for review (last five closed sessions are
+   retained). Export what you need from the API before restarting the
+   router — all dashboard state is in memory.
+
+Demo facts: uplink requests mostly fall back to mode 2 (mobile TX), about
+1% are mode-3 downlink LAH requests with 256-state look-ahead; seed = ns-3
+`RngSeedManager` 1. Known scale limit: switching to the ultra preset while
+a 256-state LAH request is in flight can exceed the drjit 2^32 index limit
+on CUDA backends (observed 2026-12-25); the ns-3 client treats the
+worker's rejection as fatal.
+
 ## Tests
 
 Dashboard and worker tests live flat in `model/ns3sionna/tests/`
