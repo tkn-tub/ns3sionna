@@ -87,7 +87,11 @@ request:
 | --- | --- |
 | 1 fast | depth 3 · 1 M paths/source · no diffuse reflection, no diffraction |
 | 2 normal | depth 5 · 1 M paths/source · all interactions (fork default) |
-| 3 ultra | depth 7 · 10 M paths/source · all interactions (assumption bundle) |
+| 3 ultra | depth 7 · 3 M paths/source · all interactions (assumption bundle) |
+
+The ultra budget is 3 M paths/source rather than 10 M: 10 M combined with
+depth 7 OOMed on the shared H100 (human decision of 2026-12-22, recorded
+in `RT_PRESETS`).
 
 Control works for both execution modes. In-process it calls
 `SionnaEnv.set_rt_mode`; with an isolated worker it uses the prefix-based
