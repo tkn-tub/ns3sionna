@@ -482,17 +482,12 @@ function renderConfig(cfg) {
   setCfgRow(dl, "subcarrier spacing", c.subcarrier_spacing_hz != null ? c.subcarrier_spacing_hz + " Hz" : null);
   setCfgRow(dl, "fixed coherence time", c.fixed_coherence_time_ms ? c.fixed_coherence_time_ms + " ms" : "dynamic (0)");
   setCfgRow(dl, "time evolution", c.time_evo_model);
-  const arr = (a) => a ? `${a.num_rows}×${a.num_cols}, ${a.polarization}, pattern ${String(a.pattern).slice(0, 18)}` : null;
-  setCfgRow(dl, "tx array", arr(c.tx_array));
-  setCfgRow(dl, "rx array", arr(c.rx_array));
-  // Realized antenna dimensions from the actual CFR (wire-derived), distinct
-  // from the configured tx/rx array above. Exact integers (no fmt rounding).
+  // Realized antenna dimensions from the actual CFR (wire-derived). Exact
+  // integers (no fmt rounding).
   setCfgRow(dl, "CSI dimensions (TX × RX × SC)", c.csi_dims ? `${c.csi_dims.n_tx} × ${c.csi_dims.n_rx} × ${c.csi_dims.n_sc}` : null);
   setCfgRow(dl, "seeds (mobility / rt)", c.seeds ? (c.seeds.mobility != null ? c.seeds.mobility : "—") + " / " + (c.seeds.rt != null ? c.seeds.rt : "—") : null);
   setCfgRow(dl, "RT backend", c.rt ? c.rt.backend : null);
   setCfgRow(dl, "RT GPU", c.rt ? (c.rt.uses_gpu != null ? (c.rt.uses_gpu ? "yes" : "no (CPU)") : null) : null);
-  setCfgRow(dl, "RT depth / samples", c.rt ? (c.rt.max_depth != null ? c.rt.max_depth + " / " + fmt(c.rt.samples_per_src) : null) : null);
-  setCfgRow(dl, "RT fast mode", c.rt && c.rt.fast != null ? String(c.rt.fast) : null);
   setCfgRow(dl, "RT mode", c.rt && c.rt.rt_mode != null ? `${c.rt.rt_mode} · ${RT_MODE_NAMES[c.rt.rt_mode] || "?"}` : null);
   setCfgRow(dl, "RT max parallel links", c.rt ? c.rt.max_parallel_links : null);
   setCfgRow(dl, "mobility bbox", c.mobility && c.mobility.bbox_enabled != null ? `${c.mobility.bbox_enabled ? "on" : "off"} (margin ${c.mobility.bbox_margin_m != null ? c.mobility.bbox_margin_m : "—"} m)` : null);
