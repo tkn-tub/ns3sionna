@@ -193,8 +193,11 @@ def build_parser():
     rt.add_argument("--rt-fast", action="store_true")
     rt.add_argument("--rt-mode", type=int, choices=(1, 2, 3),
                     help="Use a numerical RT preset (1=fast, 2=normal, 3=ultra)")
-    parser.add_argument("--dashboard", action="store_true")
-    parser.add_argument("--dashboard-port", type=int, default=8080)
+    parser.add_argument("--dashboard", action="store_true",
+                        help="Serve the live web dashboard (self-contained UI "
+                             "plus JSON/SSE API) for the router sessions")
+    parser.add_argument("--dashboard-port", type=int, default=8080,
+                        help="HTTP port for --dashboard (default: 8080)")
     execution = parser.add_mutually_exclusive_group()
     execution.add_argument("--isolated-worker", action="store_true",
                            help="Use an isolated RT worker (default for standard RT flags)")
