@@ -44,6 +44,15 @@ jobs:
       - name: Native, contract, calibration, policy and frozen export checks
         working-directory: ns-3.40
         run: python contrib/sionna/tools/run_cpu_regressions.py 2>&1 | tee ci-logs/regressions.log
+      # The dashboard and RT-worker tests are pytest-style (plain classes,
+      # not unittest.TestCase), so the unittest-based regression runner
+      # above cannot load them. Run them with a pinned pytest instead.
+      - name: Dashboard and RT-worker Python tests
+        working-directory: ns-3.40/contrib/sionna/model/ns3sionna
+        run: |
+          python -m pip install pytest==9.0.2 iniconfig==2.3.0 pluggy==1.6.0 packaging==26.0 pygments==2.19.2 2>&1 | tee ../../../../ci-logs/pytest-install.log
+          python -m pip check 2>&1 | tee -a ../../../../ci-logs/pytest-install.log
+          python -m pytest -q tests/test_dashboard_attach.py tests/test_dashboard_collector.py tests/test_dashboard_cpu.py tests/test_dashboard_http_server.py tests/test_dashboard_router.py tests/test_dashboard_snr_metric.py tests/test_dashboard_walls.py tests/test_router_dashboard_hooks.py tests/test_rt_worker.py 2>&1 | tee ../../../../ci-logs/dashboard-tests.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

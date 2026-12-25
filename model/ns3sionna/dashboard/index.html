@@ -1,0 +1,1102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ns3sionna · dashboard</title>
+<style>
+  :root {
+    --bg: #0a0e17;
+    --card: rgba(255, 255, 255, 0.035);
+    --card-border: rgba(255, 255, 255, 0.08);
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #22d3ee;
+    --accent2: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(129, 140, 248, 0.10), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(34, 211, 238, 0.07), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    padding: 18px 22px 30px;
+  }
+  header {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding-bottom: 14px; margin-bottom: 16px;
+    border-bottom: 1px solid var(--card-border);
+  }
+  .brand { font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand .logo {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    margin-right: 6px;
+  }
+  .brand .thin { font-weight: 300; color: var(--muted); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    letter-spacing: 0.6px; border: 1px solid var(--card-border);
+    background: var(--card); color: var(--muted);
+  }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.waiting { color: var(--amber); } .pill.waiting .dot { background: var(--amber); }
+  .pill.live { color: var(--green); } .pill.live .dot { background: var(--green); animation: pulse 1.6s infinite; }
+  .pill.init { color: var(--accent); } .pill.init .dot { background: var(--accent); }
+  .pill.error { color: var(--red); } .pill.error .dot { background: var(--red); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  .chip {
+    font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+    border: 1px solid var(--card-border); background: var(--card);
+    padding: 4px 10px; border-radius: 8px;
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+
+  /* --- multi-session tab bar --- */
+  .session-tabs {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 14px;
+  }
+  .session-tabs[hidden] { display: none; }
+  .session-tab {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 12px; font-weight: 600;
+    padding: 6px 13px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--card-border); background: var(--card);
+    color: var(--muted); transition: all 0.15s ease;
+  }
+  .session-tab:hover { color: var(--text); border-color: var(--accent); }
+  .session-tab .tab-dot { font-size: 9px; line-height: 1; }
+  .session-tab .tab-status {
+    font-size: 10px; font-weight: 500; letter-spacing: 0.4px;
+    text-transform: uppercase; opacity: 0.75;
+  }
+  .session-tab .tab-scene {
+    font-size: 10.5px; font-weight: 500; opacity: 0.8;
+    max-width: 170px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .session-tab.active {
+    color: var(--text); border-color: var(--accent);
+    background: linear-gradient(135deg, rgba(34,211,238,0.16), rgba(129,140,248,0.16));
+    box-shadow: 0 0 0 1px rgba(34,211,238,0.25);
+  }
+  .session-tab.active .tab-dot { color: var(--green); }
+  .session-tab.closed .tab-dot { color: var(--muted); }
+  .session-tab.closed.active { opacity: 0.92; }
+  .session-tabs .tabs-empty {
+    font-size: 12px; color: var(--muted); font-style: italic;
+  }
+
+  .kpis {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    margin-bottom: 14px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 14px; padding: 14px 16px;
+    backdrop-filter: blur(6px);
+  }
+  .card h3 {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 1.1px; color: var(--muted); margin-bottom: 8px;
+  }
+  .big {
+    font-family: var(--mono); font-size: 30px; font-weight: 700;
+    font-variant-numeric: tabular-nums; line-height: 1.1;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .big.plain { background: none; color: var(--text); -webkit-text-fill-color: var(--text); }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .sub b { color: var(--text); font-weight: 600; }
+  canvas.spark { width: 100%; height: 34px; display: block; margin-top: 8px; }
+  .bar { height: 7px; border-radius: 4px; background: rgba(255,255,255,0.07); overflow: hidden; margin-top: 9px; }
+  .bar > div {
+    height: 100%; border-radius: 4px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    transition: width 0.6s ease;
+  }
+  .rtbtns { display: flex; gap: 6px; margin-top: 9px; }
+  .rtbtn {
+    flex: 1; font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+    padding: 5px 4px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.04);
+    color: var(--muted); transition: all 0.15s ease;
+  }
+  .rtbtn:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+  .rtbtn.active {
+    color: #06282e; border-color: var(--accent);
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+  }
+  .rtbtn:disabled { opacity: 0.5; cursor: wait; }
+
+  .panels { display: grid; gap: 12px; grid-template-columns: 1.25fr 1fr; }
+  @media (max-width: 980px) { .panels { grid-template-columns: 1fr; } }
+  .map-card { margin-bottom: 12px; }
+  .map-canvas { width: 100%; height: 440px; display: block; border-radius: 10px;
+                background: rgba(0, 0, 0, 0.25); border: 1px solid var(--card-border);
+                cursor: grab; }
+  .map-canvas.dragging { cursor: grabbing; }
+  .map-zoom { position: absolute; top: 10px; right: 12px; display: flex; flex-direction: column;
+              gap: 4px; z-index: 5; }
+  .map-zoom button {
+    width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--card-border); background: rgba(20, 26, 34, 0.82);
+    color: var(--text); font-size: 16px; line-height: 1; font-family: var(--mono);
+    display: flex; align-items: center; justify-content: center; padding: 0;
+    backdrop-filter: blur(4px); transition: all 0.15s ease;
+  }
+  .map-zoom button:hover { border-color: var(--accent); color: var(--accent); }
+  .map-wrap { position: relative; }
+  .snr-canvas { width: 100%; height: 260px; display: block; border-radius: 10px;
+                background: rgba(0, 0, 0, 0.25); border: 1px solid var(--card-border); }
+  .hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted);
+          font-size: 11.5px; margin-left: 8px; }
+  .card h2 {
+    font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 1.1px; color: var(--muted); margin-bottom: 10px;
+  }
+  dl.config { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 12.5px; }
+  dl.config dt { color: var(--muted); white-space: nowrap; }
+  dl.config dd { font-family: var(--mono); font-variant-numeric: tabular-nums; word-break: break-word; }
+  dl.config dd.dim { color: var(--muted); font-style: italic; }
+  table.nodes { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.nodes th {
+    text-align: left; color: var(--muted); font-weight: 600; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.8px;
+    padding: 5px 8px; border-bottom: 1px solid var(--card-border);
+  }
+  table.nodes td {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    padding: 5px 8px; border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  table.nodes tr:last-child td { border-bottom: none; }
+  .empty { color: var(--muted); font-style: italic; padding: 8px 2px; font-size: 12.5px; }
+  footer { margin-top: 16px; font-size: 11.5px; color: var(--muted); display: flex; gap: 16px; flex-wrap: wrap; }
+  footer code { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">◈</span>ns3sionna <span class="thin">dashboard</span></div>
+  <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">connecting…</span></span>
+  <div class="meta">
+    <span class="chip">mode <b id="m-mode">—</b></span>
+    <span class="chip">zmq <b id="m-port">—</b></span>
+    <span class="chip">up <b id="m-uptime">—</b></span>
+  </div>
+</header>
+
+<nav id="session-tabs" class="session-tabs" hidden aria-label="session selector"></nav>
+
+<main>
+  <section class="kpis">
+    <div class="card">
+      <h3>CSI computations</h3>
+      <div class="big" id="v-csipermin">—</div>
+      <div class="sub">per minute · <b id="v-csitotal">0</b> requests total</div>
+      <canvas class="spark" id="s-csi"></canvas>
+    </div>
+    <div class="card">
+      <h3>Links computed</h3>
+      <div class="big plain" id="v-links">—</div>
+      <div class="sub">last Tc <b id="v-tc">—</b></div>
+      <div class="sub" id="v-lastmeta"></div>
+      <canvas class="spark" id="s-links"></canvas>
+    </div>
+    <div class="card">
+      <h3>Request latency</h3>
+      <div class="big plain" id="v-lat">—</div>
+      <div class="sub">avg of last 10 · p95 <b id="v-latp95">—</b> · max <b id="v-latmax">—</b></div>
+      <canvas class="spark" id="s-lat"></canvas>
+    </div>
+    <div class="card">
+      <h3>GPU</h3>
+      <div class="big plain" id="v-gpu">—</div>
+      <div class="bar"><div id="v-gpubar" style="width:0%"></div></div>
+      <div class="sub" id="v-gpusub">no GPU data</div>
+    </div>
+    <div class="card">
+      <h3>CPU</h3>
+      <div class="big plain" id="v-cpu">—</div>
+      <div class="bar"><div id="v-cpubar" style="width:0%"></div></div>
+      <div class="sub" id="v-cpusub">no CPU data</div>
+    </div>
+    <div class="card">
+      <h3>RT mode</h3>
+      <div class="big plain" id="v-rtmode">—</div>
+      <div class="rtbtns">
+        <button class="rtbtn" data-mode="1" title="depth 3 · 1 M paths/source · no diffuse reflection, no diffraction">1 fast</button>
+        <button class="rtbtn" data-mode="2" title="depth 5 · 1 M paths/source · all interactions (fork default)">2 normal</button>
+        <button class="rtbtn" data-mode="3" title="depth 7 · 3 M paths/source · all interactions (assumption bundle)">3 ultra</button>
+      </div>
+      <div class="sub" id="v-rtmodesub">takes effect with the next CSI request</div>
+    </div>
+    <div class="card">
+      <h3>Look-ahead</h3>
+      <div class="big plain" id="v-lah">—</div>
+      <div class="sub">peak states · <b id="v-lahbytes">—</b></div>
+      <div class="sub">depth <b id="v-lahdepth">—</b> · current <b id="v-lahcur">—</b></div>
+      <div class="sub" id="v-lahn" style="color:var(--amber)"></div>
+    </div>
+    <div class="card">
+      <h3>Simulation time</h3>
+      <div class="big plain" id="v-simtime">—</div>
+      <div class="sub">speed <b id="v-speed">—</b> · wall <b id="v-wall">—</b></div>
+    </div>
+    <div class="card">
+      <h3>Nodes</h3>
+      <div class="big plain" id="v-nodes">—</div>
+      <div class="sub" id="v-nodessub">waiting for sim_init</div>
+    </div>
+  </section>
+
+  <section class="card map-card">
+    <h2>Node map — top view <span class="hint" id="map-note"></span></h2>
+    <div class="map-wrap">
+      <canvas id="map" class="map-canvas"></canvas>
+      <div class="map-zoom">
+        <button id="map-zin" title="Zoom in (or scroll up / double-click)">+</button>
+        <button id="map-zout" title="Zoom out (or scroll down)">−</button>
+        <button id="map-zfit" title="Fit whole scene (reset zoom &amp; pan)">⤢</button>
+      </div>
+    </div>
+    <div class="sub" id="map-legend"></div>
+  </section>
+
+  <section class="card map-card">
+    <h2>Wideband path loss (wb_loss) — server-side, TX-power independent <span class="hint" id="snr-note"></span></h2>
+    <canvas id="snr" class="snr-canvas"></canvas>
+    <div class="sub" id="snr-legend"></div>
+  </section>
+
+  <section class="panels">
+    <div class="card">
+      <h2>Configuration</h2>
+      <dl class="config" id="config-dl"><dd class="dim">waiting for sim_init from ns-3 …</dd></dl>
+    </div>
+    <div class="card">
+      <h2>Nodes</h2>
+      <div id="nodes-wrap"><div class="empty">no node data yet</div></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>endpoints: <code>/api/snapshot</code> · <code>/api/walls</code> · <code>/api/trajectory</code> · <code>/events</code> (SSE) · <code>/healthz</code> · <code>POST /api/rt_mode</code></span>
+  <span>updated <code id="f-updated">—</code></span>
+  <span id="f-err" style="color:var(--red)"></span>
+</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const MODES = {1: "P2P", 2: "P2MP", 3: "P2MP (LAH)"};
+
+// --- multi-session state ------------------------------------------------------
+// currentSession === null  -> server default (newest active, else last closed);
+//                            also the legacy single-session mode (attach.py).
+// multiMode === true       -> the router serves a session registry (tabs shown).
+let currentSession = null;
+let multiMode = false;
+let sessionsPayload = {sessions: [], default: null};
+
+function sessionQuery() {
+  return currentSession == null ? "" : "?session=" + encodeURIComponent(currentSession);
+}
+
+function currentSessionInfo() {
+  if (!multiMode || currentSession == null) return null;
+  return sessionsPayload.sessions.find(s => s.number === currentSession) || null;
+}
+
+// RT-mode control exists only for in-process sessions; isolated-worker
+// sessions have no setter (Phase 3 adds a worker control channel). Legacy
+// attach mode always has one.
+function rtControlAvailable() {
+  if (!multiMode) return true;
+  const info = currentSessionInfo();
+  return !!(info && info.rt_control);
+}
+
+function fmt(n) {
+  if (n == null || isNaN(n)) return "—";
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(2) + " G";
+  if (a >= 1e6) return (n / 1e6).toFixed(2) + " M";
+  if (a >= 1e3) return (n / 1e3).toFixed(1) + " k";
+  return String(Math.round(n * 10) / 10);
+}
+function fmtBytes(b) {
+  if (b == null) return "—";
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + " MiB";
+  if (b >= 1024) return (b / 1024).toFixed(1) + " KiB";
+  return b + " B";
+}
+function fmtDur(s) {
+  if (s == null) return "—";
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  if (h > 0) return h + " h " + m + " m";
+  if (m > 0) return m + " m " + (s % 60) + " s";
+  return s + " s";
+}
+function fmtMs(s) { return s == null ? "—" : (s * 1000).toFixed(s * 1000 >= 100 ? 0 : 1) + " ms"; }
+
+function spark(id, vals, color) {
+  const c = $(id);
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 200, h = c.clientHeight || 34;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const nums = vals.filter(v => v != null);
+  if (nums.length < 2) return;
+  const max = Math.max(...nums) || 1;
+  const X = i => (i / (vals.length - 1)) * (w - 2) + 1;
+  const Y = v => h - 3 - (v / max) * (h - 8);
+  // gradient fill under the line (segments of non-null values)
+  let seg = [];
+  const flush = () => {
+    if (seg.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(X(seg[0][0]), Y(seg[0][1]));
+      for (let k = 1; k < seg.length; k++) ctx.lineTo(X(seg[k][0]), Y(seg[k][1]));
+      ctx.lineTo(X(seg[seg.length - 1][0]), h);
+      ctx.lineTo(X(seg[0][0]), h);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, color + "55"); g.addColorStop(1, color + "00");
+      ctx.fillStyle = g; ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(X(seg[0][0]), Y(seg[0][1]));
+      for (let k = 1; k < seg.length; k++) ctx.lineTo(X(seg[k][0]), Y(seg[k][1]));
+      ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+      ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
+    }
+    seg = [];
+  };
+  vals.forEach((v, i) => { if (v == null) { flush(); } else { seg.push([i, v]); } });
+  flush();
+}
+
+function setCfgRow(dl, key, val) {
+  const dt = document.createElement("dt"); dt.textContent = key;
+  const dd = document.createElement("dd");
+  if (val == null || val === "") { dd.textContent = "—"; dd.className = "dim"; }
+  else { dd.textContent = String(val); }
+  dl.appendChild(dt); dl.appendChild(dd);
+}
+
+// --- RT mode control: POST /api/rt_mode ---------------------------------------
+const RT_MODE_NAMES = {1: "fast", 2: "normal", 3: "ultra"};
+let rtModeBusy = false;
+function renderRtMode(rt) {
+  const active = rt ? rt.rt_mode : null;
+  $("v-rtmode").textContent = active != null ? `${active} · ${RT_MODE_NAMES[active] || "?"}` : "—";
+  document.querySelectorAll(".rtbtn").forEach(b => {
+    b.classList.toggle("active", String(active) === b.dataset.mode);
+  });
+}
+// Phase 1+2: the panel is read-only whenever the selected session has no RT
+// control (isolated worker); legacy single-session mode keeps the buttons.
+function applyRtAvailability() {
+  const ok = rtControlAvailable();
+  document.querySelectorAll(".rtbtn").forEach(b => { b.disabled = !ok; });
+  const sub = $("v-rtmodesub");
+  if (!ok) {
+    sub.textContent = multiMode
+      ? "read-only — RT control not available for this session (isolated worker)"
+      : "read-only — RT control not available";
+  } else if (!rtModeBusy && sub.textContent.startsWith("read-only")) {
+    sub.textContent = "takes effect with the next CSI request";
+  }
+}
+async function setRtMode(mode) {
+  if (rtModeBusy || !rtControlAvailable()) return;
+  rtModeBusy = true;
+  const sub = $("v-rtmodesub");
+  sub.textContent = "switching…";
+  document.querySelectorAll(".rtbtn").forEach(b => { b.disabled = true; });
+  try {
+    const body = {mode: mode};
+    if (multiMode && currentSession != null) body.session = currentSession;
+    const resp = await fetch("/api/rt_mode", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    const j = await resp.json();
+    if (j.ok) {
+      sub.textContent = `mode ${j.mode} (${(j.preset && j.preset.name) || "?"}) — active from the next CSI request`;
+      // instant feedback; the next SSE snapshot (~1 s) confirms the live value
+      $("v-rtmode").textContent = `${j.mode} · ${RT_MODE_NAMES[j.mode] || "?"}`;
+      document.querySelectorAll(".rtbtn").forEach(b => {
+        b.classList.toggle("active", Number(b.dataset.mode) === j.mode);
+      });
+    } else {
+      sub.textContent = "failed: " + (j.error || ("HTTP " + resp.status));
+    }
+  } catch (e) {
+    sub.textContent = "failed: " + e;
+  } finally {
+    rtModeBusy = false;
+    applyRtAvailability();
+  }
+}
+document.querySelectorAll(".rtbtn").forEach(b => {
+  b.addEventListener("click", () => setRtMode(Number(b.dataset.mode)));
+});
+
+let cfgRenderedFor = null;
+function renderConfig(cfg) {
+  if (!cfg) return;
+  const key = JSON.stringify(cfg);
+  if (key === cfgRenderedFor) return;   // avoid DOM churn while idle
+  cfgRenderedFor = key;
+  const dl = $("config-dl");
+  dl.innerHTML = "";
+  const c = cfg;
+  setCfgRow(dl, "scenario yaml", c.scenario_yaml);
+  setCfgRow(dl, "scene file", c.scene_file);
+  setCfgRow(dl, "mode", c.mode != null ? (MODES[c.mode] || c.mode) : null);
+  setCfgRow(dl, "frequency", c.frequency_mhz != null ? c.frequency_mhz + " MHz" : null);
+  setCfgRow(dl, "bandwidth", c.bandwidth_mhz != null ? c.bandwidth_mhz + " MHz" : null);
+  setCfgRow(dl, "fft_size", c.fft_size);
+  setCfgRow(dl, "subcarrier spacing", c.subcarrier_spacing_hz != null ? c.subcarrier_spacing_hz + " Hz" : null);
+  setCfgRow(dl, "fixed coherence time", c.fixed_coherence_time_ms ? c.fixed_coherence_time_ms + " ms" : "dynamic (0)");
+  setCfgRow(dl, "time evolution", c.time_evo_model);
+  // Realized antenna dimensions from the actual CFR (wire-derived). Exact
+  // integers (no fmt rounding).
+  setCfgRow(dl, "CSI dimensions (TX × RX × SC)", c.csi_dims ? `${c.csi_dims.n_tx} × ${c.csi_dims.n_rx} × ${c.csi_dims.n_sc}` : null);
+  setCfgRow(dl, "seeds (mobility / rt)", c.seeds ? (c.seeds.mobility != null ? c.seeds.mobility : "—") + " / " + (c.seeds.rt != null ? c.seeds.rt : "—") : null);
+  setCfgRow(dl, "RT backend", c.rt ? c.rt.backend : null);
+  setCfgRow(dl, "RT GPU", c.rt ? (c.rt.uses_gpu != null ? (c.rt.uses_gpu ? "yes" : "no (CPU)") : null) : null);
+  setCfgRow(dl, "RT mode", c.rt && c.rt.rt_mode != null ? `${c.rt.rt_mode} · ${RT_MODE_NAMES[c.rt.rt_mode] || "?"}` : null);
+  setCfgRow(dl, "RT max parallel links", c.rt ? c.rt.max_parallel_links : null);
+  setCfgRow(dl, "mobility bbox", c.mobility && c.mobility.bbox_enabled != null ? `${c.mobility.bbox_enabled ? "on" : "off"} (margin ${c.mobility.bbox_margin_m != null ? c.mobility.bbox_margin_m : "—"} m)` : null);
+  setCfgRow(dl, "history limit / node", c.mobility ? c.mobility.history_limit : null);
+  if (c.resource_limits) {
+    for (const [k, v] of Object.entries(c.resource_limits)) setCfgRow(dl, "limit " + k, v);
+  }
+}
+
+function renderNodes(nodes) {
+  const wrap = $("nodes-wrap");
+  if (!nodes || nodes.length === 0) {
+    wrap.innerHTML = '<div class="empty">no node data yet</div>';
+    return;
+  }
+  let html = '<table class="nodes"><thead><tr><th>id</th><th>mobility</th><th>pos (x, y, z)</th><th>|v| m/s</th><th>hist</th></tr></thead><tbody>';
+  for (const n of nodes) {
+    const pos = n.pos ? n.pos.map(v => v.toFixed(2)).join(", ") : "—";
+    html += `<tr><td>${n.id}</td><td>${n.mobility}</td><td>${pos}</td><td>${n.speed != null ? n.speed : "—"}</td><td>${n.history_entries != null ? n.history_entries : "—"}</td></tr>`;
+  }
+  html += "</tbody></table>";
+  wrap.innerHTML = html;
+}
+
+function render(s) {
+  const r = s.runtime, sv = s.server, c = s.config || {};
+  // status pill
+  const pill = $("pill"), txt = $("pill-text");
+  pill.className = "pill";
+  const info = currentSessionInfo();
+  if (sv.last_error) { pill.classList.add("error"); txt.textContent = "ERROR"; }
+  else if (multiMode && info && info.status === "closed") { txt.textContent = "CLOSED · review"; }
+  else if (sv.state === "closing") { txt.textContent = "CLOSING"; }
+  else if (r.csi_per_min > 0) { pill.classList.add("live"); txt.textContent = "LIVE"; }
+  else if (sv.state === "initialized") { pill.classList.add("init"); txt.textContent = "INITIALIZED"; }
+  else { pill.classList.add("waiting"); txt.textContent = "WAITING FOR ns-3"; }
+
+  // No "scenario" chip here: the scene is per-session and lives in the
+  // session tab (and in the config panel's "scene file" row).
+  $("m-mode").textContent = c.mode != null ? (MODES[c.mode] || c.mode) : "—";
+  $("m-port").textContent = sv.zmq_port;
+  $("m-uptime").textContent = fmtDur(sv.uptime_s);
+
+  // KPIs
+  $("v-csipermin").textContent = fmt(r.csi_per_min);
+  $("v-csitotal").textContent = fmt(r.csi_requests_total);
+  spark("s-csi", r.rate_history.map(b => b[1]), "#22d3ee");
+
+  $("v-links").textContent = fmt(r.links_total);
+  const meta = sv.last_csi_meta;
+  $("v-tc").textContent = meta && meta.tc_ms != null ? meta.tc_ms + " ms" : "—";
+  $("v-lastmeta").textContent =
+    (meta && meta.links != null ? "last request: " + meta.links + " links" : "") +
+    (r.links_per_request_avg_60s != null ? " · avg " + r.links_per_request_avg_60s + " links/req (60 s)" : "");
+  spark("s-links", (r.links_history || []).map(b => b[1]), "#34d399");
+
+  $("v-lat").textContent = r.latency.last10_avg_s != null ? fmtMs(r.latency.last10_avg_s) : "—";
+  $("v-latp95").textContent = fmtMs(r.latency.p95_s);
+  $("v-latmax").textContent = fmtMs(r.latency.max_s);
+  spark("s-lat", r.latency_history.map(b => b[1]), "#818cf8");
+
+  const g = r.gpu;
+  if (g) {
+    $("v-gpu").textContent = g.util_pct.toFixed(0) + " %";
+    $("v-gpubar").style.width = Math.min(100, g.util_pct) + "%";
+    $("v-gpusub").innerHTML = `${g.name} · <b>${fmtBytes(g.mem_used_mib * 1048576)}</b> / ${fmtBytes(g.mem_total_mib * 1048576)} · ${g.temp_c.toFixed(0)} °C`;
+  } else {
+    $("v-gpu").textContent = "n/a";
+    $("v-gpubar").style.width = "0%";
+    $("v-gpusub").textContent = "no GPU data (GPUtil)";
+  }
+
+  const cu = r.cpu;
+  if (cu) {
+    $("v-cpu").textContent = cu.util_pct.toFixed(0) + " %";
+    $("v-cpubar").style.width = Math.min(100, cu.util_pct) + "%";
+    $("v-cpusub").innerHTML = cu.load_1m != null
+      ? `load ${cu.load_1m.toFixed(2)} / ${cu.load_5m.toFixed(2)} / ${cu.load_15m.toFixed(2)} · ${cu.cores} cores`
+      : `${cu.cores} cores`;
+  } else {
+    $("v-cpu").textContent = "n/a";
+    $("v-cpubar").style.width = "0%";
+    $("v-cpusub").textContent = "no CPU data (/proc/stat)";
+  }
+
+  const la = r.lookahead;
+  $("v-lah").textContent = la.peak_states != null ? fmt(la.peak_states) : (la.note ? "n/a" : "—");
+  $("v-lahbytes").textContent = la.peak_bytes != null ? fmtBytes(la.peak_bytes) : "—";
+  $("v-lahdepth").textContent = la.depth != null ? la.depth : "—";
+  $("v-lahcur").textContent = la.current_states != null ? fmt(la.current_states) : "—";
+  $("v-lahn").textContent = la.note || "";
+
+  $("v-simtime").textContent = r.sim_time_s != null ? r.sim_time_s.toFixed(1) + " s" : "—";
+  $("v-speed").textContent = r.speed_factor != null ? "×" + r.speed_factor.toFixed(2) : "—";
+  $("v-wall").textContent = fmtDur(r.wall_s);
+
+  $("v-nodes").textContent = (s.nodes || []).length || (c.n_nodes != null ? c.n_nodes : "—");
+  $("v-nodessub").textContent = (s.nodes || []).length
+    ? s.nodes.map(n => n.mobility).filter((v, i, a) => a.indexOf(v) === i).join(", ")
+    : "waiting for sim_init";
+
+  renderConfig(Object.assign({}, c, {scenario_yaml: c.scenario_yaml}));
+  renderRtMode(c.rt);
+  applyRtAvailability();
+  renderNodes(s.nodes);
+  drawSnr(s.snr_metric);
+
+  $("f-updated").textContent = new Date().toLocaleTimeString();
+  $("f-err").textContent = sv.last_error ? "last error: " + sv.last_error : "";
+}
+
+// --- node map (top view) ----------------------------------------------------
+const MAP_COLORS = ["#22d3ee", "#34d399", "#fbbf24", "#f87171", "#818cf8", "#f472b6", "#a3e635"];
+const ARROW_M_PER_MS = 1.0;  // velocity arrow length in meters == speed in m/s
+let wallsData = null;
+let lastTraj = null;  // latest trajectory frame, kept for zoom/pan redraws
+
+function hexA(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+function mapWorldBBox(walls, traj) {
+  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
+  const add = (x, y) => { if (x < xmin) xmin = x; if (x > xmax) xmax = x; if (y < ymin) ymin = y; if (y > ymax) ymax = y; };
+  if (walls && walls.bbox) { add(walls.bbox[0], walls.bbox[1]); add(walls.bbox[2], walls.bbox[3]); }
+  for (const n of (traj && traj.nodes) || []) {
+    if (n.pos && n.pos.length >= 2) add(n.pos[0], n.pos[1]);
+    for (const p of n.trail || []) add(p[0], p[1]);
+  }
+  if (!isFinite(xmin)) return null;
+  const pad = Math.max(0.5, 0.05 * Math.max(xmax - xmin, ymax - ymin));
+  return [xmin - pad, ymin - pad, xmax + pad, ymax + pad];
+}
+
+// --- map zoom/pan state ------------------------------------------------------
+// mapView === null  -> auto-fit the whole scene every frame (default).
+// mapView = {cx, cy, scale} -> user-controlled view: (cx, cy) is the world
+// point at the canvas centre, scale is pixels per metre. Set by wheel/drag/
+// buttons; cleared by the fit (⤢) button or a double-click.
+let mapView = null;
+const MAP_ZOOM_MIN = 0.05;   // zoom-out limit as a fraction of the fit scale
+const MAP_ZOOM_MAX = 40;     // zoom-in limit as a multiple of the fit scale
+
+function mapFitView(bb, w, h) {
+  const wx = bb[2] - bb[0], wy = bb[3] - bb[1];
+  const scale = Math.min((w - 24) / wx, (h - 24) / wy);
+  return { cx: (bb[0] + bb[2]) / 2, cy: (bb[1] + bb[3]) / 2, scale: scale };
+}
+
+function currentMapView(bb, w, h) {
+  if (mapView) return mapView;
+  return mapFitView(bb, w, h);
+}
+
+function setMapView(v) {
+  mapView = (v && isFinite(v.cx) && isFinite(v.cy) && isFinite(v.scale) && v.scale > 0) ? v : null;
+}
+
+// world-space rectangle currently visible (for grid bounds)
+function mapVisibleRange(view, w, h) {
+  const hw = (w / 2) / view.scale, hh = (h / 2) / view.scale;
+  return [view.cx - hw, view.cy - hh, view.cx + hw, view.cy + hh];
+}
+
+function drawMap(walls, traj) {
+  const c = $("map");
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 800, h = c.clientHeight || 440;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const bb = mapWorldBBox(walls, traj);
+  if (!bb) { $("map-legend").textContent = "waiting for node data …"; return; }
+  // view: user-controlled (zoom/pan) or auto-fit to the whole scene
+  const view = currentMapView(bb, w, h);
+  const scale = view.scale;
+  const X = x => w / 2 + (x - view.cx) * scale;
+  const Y = y => h / 2 - (y - view.cy) * scale;  // flip y: world up = canvas up
+
+  // metric grid over the VISIBLE range, "nice" adaptive spacing targeting ~8
+  // lines across the larger span, so it stays readable at any zoom level
+  // (large scenes get a coarse grid, zoomed-in views a fine one).
+  const vr = mapVisibleRange(view, w, h);
+  const span = Math.max(vr[2] - vr[0], vr[3] - vr[1]);
+  const rawStep = Math.max(span, 1) / 8;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  let step = 10 * mag;
+  for (const m of [1, 2, 5, 10]) { if (m * mag >= rawStep) { step = m * mag; break; } }
+  const mono = '"SF Mono", "Cascadia Code", Consolas, monospace';
+  ctx.strokeStyle = "rgba(255,255,255,0.05)";
+  ctx.fillStyle = "rgba(139,148,158,0.6)";
+  ctx.lineWidth = 1;
+  ctx.font = "10px " + mono;
+  ctx.beginPath();
+  for (let gx = Math.ceil(vr[0] / step) * step; gx <= vr[2]; gx += step) { ctx.moveTo(X(gx), 0); ctx.lineTo(X(gx), h); }
+  for (let gy = Math.ceil(vr[1] / step) * step; gy <= vr[3]; gy += step) { ctx.moveTo(0, Y(gy)); ctx.lineTo(w, Y(gy)); }
+  ctx.stroke();
+  for (let gx = Math.ceil(vr[0] / step) * step; gx <= vr[2]; gx += step) ctx.fillText(gx + " m", X(gx) + 2, h - 4);
+  for (let gy = Math.ceil(vr[1] / step) * step; gy <= vr[3]; gy += step) ctx.fillText(gy + " m", 3, Y(gy) - 2);
+
+  // walls: top-view edge projection of the scene meshes (static, from /api/walls)
+  if (walls && walls.segments && walls.segments.length) {
+    ctx.strokeStyle = "rgba(230,237,243,0.38)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const s of walls.segments) { ctx.moveTo(X(s[0]), Y(s[1])); ctx.lineTo(X(s[2]), Y(s[3])); }
+    ctx.stroke();
+  }
+
+  // trails (alpha ramp old -> new) + current markers + velocity arrows
+  const nodes = (traj && traj.nodes) || [];
+  let colorIdx = 0;
+  const legend = [];
+  for (const n of nodes) {
+    const isAp = n.kind === "ap";
+    const color = isAp ? "#e6edf3" : MAP_COLORS[(colorIdx++) % MAP_COLORS.length];
+    const tr = n.trail || [];
+    if (tr.length >= 2) {
+      ctx.lineWidth = isAp ? 1 : 1.8;
+      for (let i = 1; i < tr.length; i++) {
+        const a = 0.08 + 0.72 * (i / (tr.length - 1));
+        ctx.strokeStyle = hexA(color, a);
+        ctx.beginPath();
+        ctx.moveTo(X(tr[i - 1][0]), Y(tr[i - 1][1]));
+        ctx.lineTo(X(tr[i][0]), Y(tr[i][1]));
+        ctx.stroke();
+      }
+    }
+    const px = X(n.pos[0]), py = Y(n.pos[1]);
+    const sp = Math.hypot(n.velocity[0], n.velocity[1]);
+    if (isAp) {
+      ctx.fillStyle = color;  // diamond = AP (static)
+      ctx.beginPath();
+      ctx.moveTo(px, py - 6); ctx.lineTo(px + 6, py); ctx.lineTo(px, py + 6); ctx.lineTo(px - 6, py);
+      ctx.closePath(); ctx.fill();
+    } else {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 2 * Math.PI); ctx.fill();
+      if (sp > 1e-6) {  // velocity arrow in canvas space (y flipped)
+        const len = sp * ARROW_M_PER_MS * scale;
+        const ux = n.velocity[0] / sp, uy = -n.velocity[1] / sp;
+        const tx = px + ux * len, ty = py + uy * len;
+        ctx.strokeStyle = color; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(tx, ty); ctx.stroke();
+        const ah = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - ux * ah + uy * ah * 0.55, ty - uy * ah - ux * ah * 0.55);
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - ux * ah - uy * ah * 0.55, ty - uy * ah + ux * ah * 0.55);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = "rgba(230,237,243,0.92)";
+    ctx.fillText((isAp ? "AP " : "STA ") + n.id, px + 8, py - 7);
+    legend.push(`${isAp ? "◆" : "●"} ${isAp ? "AP" : "STA"} ${n.id} · ${n.mobility} · trail ${tr.length} pts · |v| ${sp.toFixed(2)} m/s`);
+  }
+  $("map-legend").innerHTML = legend.join(" &nbsp;&nbsp; ");
+}
+
+// --- map interaction: wheel zoom, drag pan, buttons, double-click ------------
+// The view state (mapView) persists across the 0.5 Hz redraws; it is cleared
+// by the fit (⤢) button, returning to auto-fit of the whole scene.
+(function initMapControls() {
+  const c = $("map");
+  if (!c) return;
+  let dragging = false, lastX = 0, lastY = 0;
+
+  function size() { return { w: c.clientWidth || 800, h: c.clientHeight || 440 }; }
+  function bb() { return mapWorldBBox(wallsData, lastTraj); }
+  function redraw() { drawMap(wallsData, lastTraj); }
+
+  function zoomAt(mx, my, factor) {
+    const { w, h } = size();
+    const b = bb();
+    if (!b) return;
+    const view = currentMapView(b, w, h);
+    const fit = mapFitView(b, w, h);
+    const newScale = Math.max(fit.scale * MAP_ZOOM_MIN,
+                             Math.min(fit.scale * MAP_ZOOM_MAX, view.scale * factor));
+    // keep the world point under the cursor fixed while scaling
+    const wx = view.cx + (mx - w / 2) / view.scale;
+    const wy = view.cy - (my - h / 2) / view.scale;
+    setMapView({ cx: wx - (mx - w / 2) / newScale,
+                 cy: wy + (my - h / 2) / newScale,
+                 scale: newScale });
+    redraw();
+  }
+
+  c.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = c.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+  }, { passive: false });
+
+  c.addEventListener("mousedown", (e) => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    c.classList.add("dragging");
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const { w, h } = size();
+    const b = bb();
+    if (!b) { dragging = false; return; }
+    const view = currentMapView(b, w, h);
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    setMapView({ cx: view.cx - dx / view.scale, cy: view.cy + dy / view.scale, scale: view.scale });
+    redraw();
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    c.classList.remove("dragging");
+  });
+
+  c.addEventListener("dblclick", (e) => {
+    const r = c.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, 1.8);
+  });
+
+  const zin = $("map-zin"), zout = $("map-zout"), zfit = $("map-zfit");
+  if (zin) zin.addEventListener("click", () => { const { w, h } = size(); zoomAt(w / 2, h / 2, 1.4); });
+  if (zout) zout.addEventListener("click", () => { const { w, h } = size(); zoomAt(w / 2, h / 2, 1 / 1.4); });
+  if (zfit) zfit.addEventListener("click", () => { setMapView(null); redraw(); });
+})();
+
+async function refreshWalls() {
+  try {
+    const r = await fetch("/api/walls" + sessionQuery());
+    const w = await r.json();
+    if (w.segments && w.segments.length) {
+      wallsData = w;
+      $("map-note").textContent = `${w.segments.length} wall segments · ${w.meshes} meshes · edge projection of scene meshes` + (w.note ? ` · ${w.note}` : "");
+    } else if (w.note) {
+      $("map-note").textContent = w.note;
+    }
+  } catch (e) { /* keep previous walls */ }
+}
+
+async function refreshTrajectory() {
+  try {
+    const r = await fetch("/api/trajectory" + sessionQuery());
+    const t = await r.json();
+    lastTraj = t;
+    drawMap(wallsData, t);
+    if (t.note && !wallsData) $("map-note").textContent = t.note;
+  } catch (e) { /* keep last frame */ }
+}
+
+// --- wideband channel loss (server-side, TX-power independent) --------------
+// Plots wb_loss_db = -10*log10(mean|h|^2) over subcarriers, taken straight from
+// the raw downlink CFR (absolute path loss preserved). Channel gain [dB] is the
+// negative of this. Unlike an effective-SNR panel this needs no TX power, noise
+// figure or MIMO-mode assumption, so the value is physically meaningful even
+// when the server never learns the node TX power.
+function drawSnr(sm) {
+  const c = $("snr");
+  if (!c) return;
+  const noteEl = $("snr-note"), legEl = $("snr-legend");
+  const links = sm ? Object.entries(sm.links || {}) : [];
+  if (!links.length) {
+    noteEl.textContent = sm && sm.note ? sm.note : "no CFR samples yet";
+    legEl.textContent = "waiting for CFR samples from the server …";
+    const ctx0 = c.getContext("2d");
+    ctx0.clearRect(0, 0, c.width, c.height);
+    return;
+  }
+  noteEl.textContent = "wb_loss = −10·log10(mean|h|²) over subcarriers (raw CFR, absolute path loss kept) · channel gain = −wb_loss · independent of TX power / noise figure / MIMO mode · flat line ⇒ static link";
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 800, h = c.clientHeight || 260;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // bounds over all wb_loss series
+  let tmin = Infinity, tmax = -Infinity, dmin = Infinity, dmax = -Infinity;
+  for (const [, l] of links) {
+    for (const p of l.wb_loss_series || []) {
+      if (p[1] == null) continue;
+      if (p[0] < tmin) tmin = p[0]; if (p[0] > tmax) tmax = p[0];
+      if (p[1] < dmin) dmin = p[1]; if (p[1] > dmax) dmax = p[1];
+    }
+  }
+  if (!isFinite(tmin)) { legEl.textContent = "no channel-loss samples yet"; return; }
+  if (tmax - tmin < 1e-9) { tmin -= 0.5; tmax += 0.5; }
+  if (dmax - dmin < 1e-9) { dmin -= 1; dmax += 1; }
+  const padT = 0.06 * (dmax - dmin);
+  dmin -= padT; dmax += padT;
+  const X = t => 46 + (t - tmin) / (tmax - tmin) * (w - 60);
+  const Y = d => (h - 26) - (d - dmin) / (dmax - dmin) * (h - 40);
+
+  // grid + axes
+  const mono = '"SF Mono", "Cascadia Code", Consolas, monospace';
+  ctx.font = "10px " + mono;
+  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  ctx.fillStyle = "rgba(139,148,158,0.7)";
+  ctx.lineWidth = 1;
+  const ystep = niceStep((dmax - dmin) / 4);
+  ctx.beginPath();
+  for (let d = Math.ceil(dmin / ystep) * ystep; d <= dmax; d += ystep) {
+    ctx.moveTo(46, Y(d)); ctx.lineTo(w - 14, Y(d));
+  }
+  const tstep = niceStep((tmax - tmin) / 6);
+  for (let t = Math.ceil(tmin / tstep) * tstep; t <= tmax; t += tstep) {
+    ctx.moveTo(X(t), 8); ctx.lineTo(X(t), h - 26);
+  }
+  ctx.stroke();
+  for (let d = Math.ceil(dmin / ystep) * ystep; d <= dmax; d += ystep) ctx.fillText(d.toFixed(0), 8, Y(d) + 3);
+  for (let t = Math.ceil(tmin / tstep) * tstep; t <= tmax; t += tstep) ctx.fillText(t.toFixed(1), X(t) - 8, h - 12);
+  ctx.fillText("loss [dB]", 4, 12);
+  ctx.fillText("time [s]", w - 52, h - 12);
+
+  // one polyline per link + endpoint label
+  const legend = [];
+  links.forEach(([rxId, l], i) => {
+    const color = MAP_COLORS[i % MAP_COLORS.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let started = false, last = null;
+    for (const p of l.wb_loss_series || []) {
+      if (p[1] == null) { started = false; continue; }
+      if (!started) { ctx.moveTo(X(p[0]), Y(p[1])); started = true; }
+      else ctx.lineTo(X(p[0]), Y(p[1]));
+      last = p;
+    }
+    ctx.stroke();
+    if (last) {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(X(last[0]), Y(last[1]), 3, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillText(`rx ${rxId}: ${last[1].toFixed(1)} dB`, X(last[0]) + 6, Y(last[1]) - 6);
+    }
+    const loss = l.latest_wb_loss_db;
+    legend.push(`● rx ${rxId} · loss ${loss != null ? loss.toFixed(1) + " dB" : "—"}` +
+                `${loss != null ? " · gain " + (-loss).toFixed(1) + " dB" : ""}` +
+                ` · n=${(l.wb_loss_series || []).length}`);
+  });
+  // Wideband path loss is TX-power independent, so the SNR-metric note
+  // (noise-figure / TX-power fallbacks) is intentionally NOT shown here.
+  legEl.innerHTML = legend.join(" &nbsp;&nbsp; ");
+}
+
+function niceStep(raw) {
+  const pow = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    if (raw <= m * pow) return m * pow;
+  }
+  return 10 * pow;
+}
+
+// --- session tabs (multi-session router) -------------------------------------
+// The router exposes GET /api/sessions; the UI polls it, renders one tab per
+// session and streams the selected session via /events?session=N. Legacy
+// single-session servers (attach.py) answer with an empty list -> tabs stay
+// hidden and everything behaves exactly as before.
+const SESSION_POLL_MS = 2000;
+let sessionPollTimer = null;
+
+// Minimal HTML escaper for router-supplied values interpolated into markup
+// (scene paths contain "/" and could in principle contain quotes/angle brackets).
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => (
+    {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+function renderTabs(list) {
+  const nav = $("session-tabs");
+  nav.hidden = false;
+  let html = "";
+  for (const s of list) {
+    const closed = s.status !== "active";
+    const cls = "session-tab" + (closed ? " closed" : "") +
+                (s.number === currentSession ? " active" : "");
+    const reqs = s.requests != null ? fmt(s.requests) + " req" : "";
+    const sim = s.sim_time_s != null ? s.sim_time_s.toFixed(0) + " s" : "";
+    const status = closed ? ("closed" + (reqs ? " · " + reqs : ""))
+                          : (sim ? "live · " + sim : "live");
+    const title = `session ${s.number} — ${status}` +
+                  (s.scene ? ` · scene ${escHtml(s.scene)}` : "") +
+                  (s.mode != null ? ` · mode ${s.mode}` : "");
+    // Scene visible IN the tab (not only in the tooltip); truncates with an
+    // ellipsis for long scene paths, full value stays in the button title.
+    const scene = s.scene
+      ? ` <span class="tab-scene">${escHtml(s.scene)}</span>` : "";
+    html += `<button class="${cls}" data-session="${s.number}" title="${title}">` +
+            `<span class="tab-dot">${closed ? "○" : "●"}</span>` +
+            `Session ${s.number} <span class="tab-status">${status}</span>` +
+            `${scene}</button>`;
+  }
+  nav.innerHTML = html;
+  nav.querySelectorAll(".session-tab").forEach(b => {
+    b.addEventListener("click", () => selectSession(Number(b.dataset.session)));
+  });
+}
+
+function updateTabsActive() {
+  document.querySelectorAll("#session-tabs .session-tab").forEach(b => {
+    b.classList.toggle("active", Number(b.dataset.session) === currentSession);
+  });
+}
+
+async function loadSessions() {
+  let payload;
+  try {
+    const r = await fetch("/api/sessions", {cache: "no-store"});
+    payload = await r.json();
+  } catch (e) { return; }   // server briefly unreachable: keep the last state
+  sessionsPayload = payload || {sessions: [], default: null};
+  const list = sessionsPayload.sessions || [];
+  if (!list.length) {
+    // No sessions yet, or a legacy single-session server: hide the tabs and
+    // stay on the server default (no ?session parameter).
+    multiMode = false;
+    currentSession = null;
+    const nav = $("session-tabs");
+    nav.hidden = true;
+    nav.innerHTML = "";
+    applyRtAvailability();
+    return;
+  }
+  const wasMulti = multiMode;
+  multiMode = true;
+  renderTabs(list);
+  // Keep the user's selection while that session still exists; otherwise
+  // follow the server default (newest active, else last closed).
+  const wanted = (currentSession != null && list.some(s => s.number === currentSession))
+    ? currentSession : sessionsPayload.default;
+  if (wanted == null) return;
+  if (wanted !== currentSession || !wasMulti) {
+    selectSession(wanted);
+  } else {
+    updateTabsActive();
+    applyRtAvailability();
+  }
+}
+
+function selectSession(n) {
+  if (currentSession === n && sseConnected) {
+    updateTabsActive();   // already streaming this session
+    return;
+  }
+  currentSession = n;
+  // Walls, trails and the map zoom belong to ONE session: reset the view so
+  // the new session's scene/trail is fetched and auto-fitted.
+  wallsData = null;
+  lastTraj = null;
+  setMapView(null);
+  cfgRenderedFor = null;
+  $("map-note").textContent = "";
+  $("map-legend").innerHTML = "";
+  updateTabsActive();
+  applyRtAvailability();
+  reconnectSSE();          // stream the selected session's snapshots
+  refreshWalls();
+  refreshTrajectory();
+  fetch("/api/snapshot" + sessionQuery())
+    .then(r => (r.ok ? r.json() : null))
+    .then(s => { if (s) render(s); })
+    .catch(() => {});
+}
+
+// --- transport: SSE with polling fallback -----------------------------------
+let pollTimer = null;
+let es = null;
+let sseConnected = false;
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    fetch("/api/snapshot" + sessionQuery()).then(r => r.json()).then(render).catch(() => {});
+  }, 2000);
+}
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+function reconnectSSE() {
+  if (es) { try { es.close(); } catch (e) { /* ignore */ } es = null; }
+  sseConnected = false;
+  stopPolling();
+  try { es = new EventSource("/events" + sessionQuery()); }
+  catch (e) { startPolling(); return; }
+  es.onopen = () => { sseConnected = true; };
+  es.onmessage = (e) => {
+    stopPolling();
+    sseConnected = true;
+    try { render(JSON.parse(e.data)); } catch (err) { /* skip bad frame */ }
+  };
+  es.onerror = () => { startPolling(); };  // EventSource reconnects on its own
+}
+
+// --- startup -----------------------------------------------------------------
+reconnectSSE();   // default stream; loadSessions() re-selects once sessions are known
+applyRtAvailability();
+// map: walls are static per session (retry until the scene is initialized),
+// trajectory at 0.5 Hz; both follow the selected session.
+refreshWalls();
+setInterval(() => { if (!wallsData) refreshWalls(); }, 3000);
+refreshTrajectory();
+setInterval(refreshTrajectory, 500);
+loadSessions();
+sessionPollTimer = setInterval(loadSessions, SESSION_POLL_MS);
+</script>
+</body>
+</html>

@@ -35,6 +35,73 @@ from sionna.rt import load_scene, Camera, Transmitter, Receiver, PlanarArray, Pa
 # import mobility models
 from mobility import *
 
+# Runtime-selectable ray-tracing parameter bundles. Port of the tgax-sim
+# patches 005/006 (2026-12-24). Mode 1 == the former --rt_fast bundle and
+# mode 2 == the former default ("realistic but slow") bundle: values are
+# UNCHANGED from this file's historical rt_fast if/else, so applying a preset
+# is behaviour-preserving (rt_fast -> mode 1). Mode 3 "ultra" is a NEW
+# higher-accuracy bundle tagged ASSUMPTION (no document source; deeper
+# multipath depth 7, ultra-samples relaxed 1e7 -> 3e6 because 1e7 x depth 7
+# OOMed on the shared H100 -- tgax-sim patch 006; every interaction type on;
+# rationale: tgax-sim docs/DECISIONS.md 2026-12-22). Every CSI request
+# rebuilds its PathSolver from the env's rt_* attributes, so set_rt_mode()
+# takes effect with the next request; the scene is NOT reloaded. Not part of
+# the presets (fixed at import time): rt_backend / uses_gpu.
+#
+# DELIBERATELY NOT PORTED: tgax-sim patch 007 (per-mode rt_max_num_paths_per_src,
+# passed to the PathSolver as max_num_paths_per_src). It changes the PathsBuffer
+# sizing -- a PHY-behavior change -- and carries an OPEN path-truncation question
+# for dense scenes like munich (tgax-sim docs/OPEN_QUESTIONS.md "Mode-2-Default-
+# Cap": ~16% of valid paths truncated at cap 1e6 on munich; status OFFEN, "do not
+# change without confirmation"). This server therefore keeps passing NO cap to
+# the PathSolver, so Sionna's implicit default (1e6/source) still applies
+# unchanged. rt_max_num_paths_per_src is absent -> the dashboard reports it
+# honestly as "—" (no fabricated value).
+RT_PRESETS = {
+    1: {"name": "fast",
+        "rt_max_depth": 3,                # very small
+        "rt_samples_per_src": 10 ** 6,
+        "rt_los": True,                   # include the direct LOS path
+        "rt_specular_reflection": True,   # can rays bounce off surfaces?
+        "rt_diffuse_reflection": False,
+        "rt_refraction": True,            # can rays pass through materials?
+        "rt_synthetic_array": False,      # True: one ray trace per array (fast, analytical per-element)
+        "rt_diffraction": False,          # costly
+        "rt_edge_diffraction": False,     # rays that bend around edges
+        "rt_diffraction_lit_region": False},  # higher physical accuracy (mmWave/THz)
+    2: {"name": "normal",
+        "rt_max_depth": 5,                # sufficient even for rich multipath
+        "rt_samples_per_src": 10 ** 6,
+        "rt_los": True,
+        "rt_specular_reflection": True,
+        "rt_diffuse_reflection": True,
+        "rt_refraction": True,
+        "rt_synthetic_array": False,
+        "rt_diffraction": True,           # costly
+        "rt_edge_diffraction": True,
+        "rt_diffraction_lit_region": True},
+    3: {"name": "ultra",                  # ASSUMPTION bundle (see DECISIONS.md)
+        # 3e6 (not 1e7): 1e7 x depth 7 OOMed on the shared H100 (~8 GiB gather
+        # in sb_deterministic; tgax-sim patch 006, human decision 2026-12-22).
+        # 3e6 keeps the depth-7 multipath advantage over mode 2.
+        "rt_max_depth": 7,
+        "rt_samples_per_src": 3 * 10 ** 6,
+        "rt_los": True,
+        "rt_specular_reflection": True,
+        "rt_diffuse_reflection": True,
+        "rt_refraction": True,
+        "rt_synthetic_array": False,
+        "rt_diffraction": True,
+        "rt_edge_diffraction": True,
+        "rt_diffraction_lit_region": True},
+}
+
+_RT_PRESET_ATTRS = ("rt_max_depth", "rt_samples_per_src", "rt_los",
+                    "rt_specular_reflection", "rt_diffuse_reflection",
+                    "rt_refraction", "rt_synthetic_array", "rt_diffraction",
+                    "rt_edge_diffraction", "rt_diffraction_lit_region")
+
+
 class SionnaEnv:
 
     # just compute the given single point-to-point channel
@@ -57,7 +124,7 @@ class SionnaEnv:
                  rt_max_parallel_links=256, est_csi=True, VERBOSE=True,
                  CHECKS_ENABLED=True, equidistant_walk_steps=0,
                  mobility_bbox_margin=1.0, mobility_bbox_enabled=False, resource_limits=None,
-                 mobility_history_limit=1024):
+                 mobility_history_limit=1024, rt_mode=None):
         if type(mobility_history_limit) is not int or mobility_history_limit < 0:
             raise ValueError("mobility_history_limit must be a nonnegative integer")
         self.mobility_history_limit = mobility_history_limit
@@ -67,28 +134,13 @@ class SionnaEnv:
         self.resource_limits = resource_limits or ResourceLimits()
         self.model_folder = model_folder
         self.rt_fast = rt_fast
-        if rt_fast:
-            self.rt_max_depth = 3  # very small
-            self.rt_samples_per_src = 10 ** 6
-            self.rt_los = True  # compute and include the direct Line-of-Sight path when it exists
-            self.rt_specular_reflection = True  # Can rays bounce off surfaces?
-            self.rt_diffuse_reflection = False
-            self.rt_refraction = True  # Can rays pass through materials?
-            self.rt_synthetic_array = False  # Set True for fast simulation using one ray trace for whole array; per-element effects computed analytically
-            self.rt_diffraction = False  # costly
-            self.rt_edge_diffraction = False  # rays that bend around edges
-            self.rt_diffraction_lit_region = False  # higher physical accuracy; for mmWave or THz channels
-        else: # realistic but slow
-            self.rt_max_depth = 5  # sufficient even for rich multipath
-            self.rt_samples_per_src = 10 ** 6  # 10 ** 6
-            self.rt_los = True  # compute and include the direct Line-of-Sight path when it exists
-            self.rt_specular_reflection = True  # Can rays bounce off surfaces?
-            self.rt_diffuse_reflection = True
-            self.rt_refraction = True  # Can rays pass through materials?
-            self.rt_synthetic_array = False  # Set True for fast simulation using one ray trace for whole array; per-element effects computed analytically
-            self.rt_diffraction = True  # costly
-            self.rt_edge_diffraction = True  # rays that bend around edges
-            self.rt_diffraction_lit_region = True  # higher physical accuracy; for mmWave or THz channels
+        # RT parameter bundle (port of tgax-sim patches 005/006): 1=fast,
+        # 2=normal (default), 3=ultra. --rt_fast keeps its historical meaning
+        # (mode 1); an explicit rt_mode argument takes precedence over it. The
+        # mode-1 / mode-2 bundles are value-identical to the former rt_fast
+        # if/else above, so this refactor is behaviour-preserving.
+        self.rt_mode = int(rt_mode) if rt_mode is not None else (1 if rt_fast else 2)
+        self._apply_rt_preset(self.rt_mode)
 
         # default mode
         self.default_mode = default_mode
@@ -99,7 +151,8 @@ class SionnaEnv:
         # estimate small-scale fading
         self.est_csi = est_csi
 
-        print(f'Init ns3sionna with rt_fast={rt_fast}, est_csi={est_csi}')
+        print(f'Init ns3sionna with rt_fast={rt_fast}, rt_mode={self.rt_mode} '
+              f'({RT_PRESETS[self.rt_mode]["name"]}), est_csi={est_csi}')
 
         self.VERBOSE = VERBOSE
         self.CHECKS_ENABLED = CHECKS_ENABLED
@@ -129,6 +182,49 @@ class SionnaEnv:
         self.mobility_bbox_enabled = bool(mobility_bbox_enabled)
         self.mobility_bounds = None
 
+    def _apply_rt_preset(self, mode):
+        """Copy the RT_PRESETS[mode] bundle onto the rt_* attributes."""
+        preset = RT_PRESETS[mode]
+        for attr in _RT_PRESET_ATTRS:
+            setattr(self, attr, preset[attr])
+
+    def set_rt_mode(self, mode):
+        """Switch the RT parameter bundle at runtime (port of tgax-sim patch 005).
+
+        mode: 1=fast, 2=normal, 3=ultra (keys of RT_PRESETS). Takes effect
+        with the NEXT CSI request: every request rebuilds its PathSolver from
+        the current rt_* attributes (see _compute_cfr_via_position and the
+        P2MP_LAH path); the scene is NOT reloaded. Thread-safety: attribute
+        writes are atomic under the GIL; a request already in flight keeps
+        the previous bundle. Returns the effective bundle (confirmation for
+        the caller, e.g. the dashboard control endpoint).
+
+        NOTE: this does NOT touch max_num_paths_per_src (tgax-sim patch 007 is
+        deliberately not ported -- see the RT_PRESETS comment); the PathSolver
+        keeps Sionna's implicit default cap.
+        """
+        # Strict: accept int or numeric string only. Non-integer numbers
+        # (e.g. 2.7) are rejected instead of silently truncated, and bool
+        # is rejected (True would otherwise mean mode 1).
+        if isinstance(mode, bool):
+            raise ValueError(f"rt_mode must be one of {sorted(RT_PRESETS)}, got {mode!r}")
+        if isinstance(mode, str):
+            try:
+                mode = int(mode)
+            except ValueError:
+                raise ValueError(f"rt_mode must be one of {sorted(RT_PRESETS)}, got {mode!r}")
+        elif not isinstance(mode, int):
+            raise ValueError(f"rt_mode must be one of {sorted(RT_PRESETS)}, got {mode!r}")
+        if mode not in RT_PRESETS:
+            raise ValueError(f"rt_mode must be one of {sorted(RT_PRESETS)}, got {mode}")
+        self.rt_mode = mode
+        self._apply_rt_preset(mode)
+        print(f"[rt_mode] switched to mode {mode} ({RT_PRESETS[mode]['name']}): "
+              f"max_depth={self.rt_max_depth}, samples_per_src={self.rt_samples_per_src}, "
+              f"diffuse_reflection={self.rt_diffuse_reflection}, "
+              f"diffraction={self.rt_diffraction}, edge_diffraction={self.rt_edge_diffraction}, "
+              f"diffraction_lit_region={self.rt_diffraction_lit_region}", flush=True)
+        return dict(RT_PRESETS[mode])
 
     def init_simulation_env(self, sim_init_msg):
         '''
@@ -1058,7 +1154,11 @@ if __name__ == '__main__':
     parser.add_argument("--model_folder", type=str, default='models/', help="The folder containing the XML files of the scenes")
     parser.add_argument("--single_run", help="Whether not to terminate after single run", action='store_true')
     parser.add_argument("--default_mode", type=int, default=SionnaEnv.MODE_P2MP, help="Which mode to use if not set by ns3")
-    parser.add_argument("--rt_fast", help="Use simplified raytracing for faster computations", action='store_true')
+    parser.add_argument("--rt_fast", help="Use simplified raytracing for faster computations (same as --rt_mode=1)", action='store_true')
+    parser.add_argument("--rt_mode", type=int, choices=[1, 2, 3], default=None,
+                        help="RT parameter bundle: 1=fast, 2=normal (default), 3=ultra; "
+                             "takes precedence over --rt_fast. Switchable at runtime via "
+                             "the dashboard (POST /api/rt_mode) or env.set_rt_mode()")
     parser.add_argument("--rt_max_parallel_links", type=int, default=256, help="Max no. of link simulated at once; depends on GPU memory")
     parser.add_argument("--est_csi", help="Whether to estimate complex CSI per OFDM subcarrier", type=bool, default=True)
     parser.add_argument("--verbose", help="Whether to run in verbose mode", action='store_true')
@@ -1086,6 +1186,7 @@ if __name__ == '__main__':
                         mobility_bbox_margin=args.mobility_bbox_margin,
                         mobility_bbox_enabled=args.mobility_bbox_toggle,
                         mobility_history_limit=args.mobility_history_limit,
+                        rt_mode=args.rt_mode,
                         resource_limits=ResourceLimits(**{
                             name: getattr(args, name) for name in vars(ResourceLimits())}))
         env.run()
