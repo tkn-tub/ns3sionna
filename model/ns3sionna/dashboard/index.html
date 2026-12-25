@@ -256,11 +256,6 @@
       <div class="sub">speed <b id="v-speed">—</b> · wall <b id="v-wall">—</b></div>
     </div>
     <div class="card">
-      <h3>Mobility history</h3>
-      <div class="big plain" id="v-hist">—</div>
-      <div class="sub"><b id="v-histbytes">—</b> retained</div>
-    </div>
-    <div class="card">
       <h3>Nodes</h3>
       <div class="big plain" id="v-nodes">—</div>
       <div class="sub" id="v-nodessub">waiting for sim_init</div>
@@ -593,9 +588,6 @@ function render(s) {
   $("v-simtime").textContent = r.sim_time_s != null ? r.sim_time_s.toFixed(1) + " s" : "—";
   $("v-speed").textContent = r.speed_factor != null ? "×" + r.speed_factor.toFixed(2) : "—";
   $("v-wall").textContent = fmtDur(r.wall_s);
-
-  $("v-hist").textContent = r.mobility.history_entries != null ? fmt(r.mobility.history_entries) : "—";
-  $("v-histbytes").textContent = fmtBytes(r.mobility.history_bytes);
 
   $("v-nodes").textContent = (s.nodes || []).length || (c.n_nodes != null ? c.n_nodes : "—");
   $("v-nodessub").textContent = (s.nodes || []).length
