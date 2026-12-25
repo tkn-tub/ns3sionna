@@ -13,8 +13,8 @@ from rt_worker import CheckpointReply, ReplayWorker
 
 
 # RT/mobility config attributes reported to the supervisor's startup handshake.
-# Mirrors tgax.dashboard.router._REPORTED_RT_MOBILITY_ATTRS (the two trees are
-# deployed together; keep the lists in sync). These are set in SionnaEnv.__init__
+# Mirrors dashboard.router._REPORTED_RT_MOBILITY_ATTRS (router and worker live
+# in the same tree; keep the lists in sync). These are set in SionnaEnv.__init__
 # and carried once by the one-shot startup handshake.
 #
 # rt_mode is the INITIAL bundle (1=fast / 2=normal / 3=ultra) chosen at init from
@@ -25,8 +25,8 @@ from rt_worker import CheckpointReply, ReplayWorker
 # runtime switch the dashboard's live view is updated from the setter's ack.
 #
 # Reported via getattr(..., None) so an old env copy missing one (e.g.
-# rt_max_num_paths_per_src before patch 007) degrades to None -> the dashboard
-# shows "—", never a fabricated value.
+# rt_max_num_paths_per_src, which older env copies may lack) degrades to None ->
+# the dashboard shows "—", never a fabricated value.
 _WORKER_REPORTED_CONFIG_ATTRS = (
     "rt_mode",
     "rt_max_depth", "rt_samples_per_src", "rt_max_parallel_links",

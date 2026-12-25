@@ -192,7 +192,7 @@ def build_parser():
     rt = parser.add_mutually_exclusive_group()
     rt.add_argument("--rt-fast", action="store_true")
     rt.add_argument("--rt-mode", type=int, choices=(1, 2, 3),
-                    help="Use a numerical RT preset on servers with TGax patch 005")
+                    help="Use a numerical RT preset (1=fast, 2=normal, 3=ultra)")
     parser.add_argument("--dashboard", action="store_true")
     parser.add_argument("--dashboard-port", type=int, default=8080)
     execution = parser.add_mutually_exclusive_group()
@@ -263,7 +263,7 @@ def main():
                        default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
         if args.rt_mode is not None:
             if not hasattr(SionnaEnv, "set_rt_mode"):
-                parser.error("--rt-mode requires the TGax RT-preset patches")
+                parser.error("--rt-mode requires RT-preset support (SionnaEnv.set_rt_mode)")
             options["rt_mode"] = args.rt_mode
         factory = lambda: SionnaEnv(**options)
     router = SessionRouter(factory, max_sessions=args.max_sessions,
@@ -274,10 +274,10 @@ def main():
             socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
             socket.bind(args.bind)
             if args.dashboard:
-                from tgax.dashboard.router import RouterDashboard
+                from dashboard.router import RouterDashboard
                 if not isolated and not hasattr(SionnaEnv, "set_rt_mode"):
-                    parser.error("--dashboard in in-process mode requires the TGax "
-                                 "dashboard and RT-preset patches")
+                    parser.error("--dashboard in in-process mode requires RT-preset "
+                                 "support (SionnaEnv.set_rt_mode)")
                 # RT-mode runtime control is available for BOTH execution
                 # modes: in-process via SionnaEnv.set_rt_mode, isolated via
                 # IsolatedSession.set_rt_mode (the "\x02" worker control
