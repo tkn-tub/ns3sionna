@@ -1,0 +1,139 @@
+# Web dashboard
+
+The dashboard is an optional, self-contained live UI for ns3sionna runs.
+It visualises what the running simulation actually reports — request
+counters and latency, computed links, look-ahead depth, GPU/CPU load, a
+top-view scene map with node trails, wideband path loss — and allows
+switching the numerical RT preset while a run is in flight.
+
+![Live dashboard during a Munich mobility run](img/dashboard.png)
+
+The UI, its HTTP/JSON/SSE API and the collector are part of
+`model/ns3sionna/dashboard/` and depend only on the Python standard
+library at their core (numpy is an optional enhancement; GPUtil and
+trimesh degrade to a documented note when unavailable). The server and
+router never depend on the package to keep running: every dashboard
+entry point is fail-soft and reports failures as `None`/notes.
+
+## Activation
+
+Two activation paths, both orthogonal to the RT execution mode (the
+dashboard does **not** force in-process mode):
+
+* **Multi-session router** — `ns3sionna_router.py --dashboard
+  [--dashboard-port 8080]` (`dashboard.router.RouterDashboard`), one
+  collector per ZMQ session, session tabs in the UI:
+
+  ```bash
+  python -u ns3sionna_router.py --bind tcp://127.0.0.1:5555 --rt-fast \
+      --mobility-checkpoint --dashboard --dashboard-port 8080
+  ```
+
+* **Single-session server** — `ns3sionna_server.py --dashboard`
+  (`dashboard.attach.start_dashboard`), which never raises: a busy port
+  or a missing UI file is logged and the ZMQ server keeps running
+  without a dashboard.
+
+Open `http://localhost:8080` (for remote hosts, forward the port, e.g.
+`ssh -L 8080:127.0.0.1:8080 host`). The HTML is read once at server
+construction, so UI changes require a router/server restart; the JSON
+API and the simulation itself are unaffected.
+
+## Design rule: no invented numbers
+
+Every value the UI shows is generically extractable from one of three
+sources:
+
+1. the ZMQ wire (request/reply protobufs, per CFR reply),
+2. router CLI arguments,
+3. the worker startup handshake (backend, static RT/mobility config,
+   initial `rt_mode`).
+
+Anything else renders as `—`. There are no fabricated defaults and no
+per-deployment hardcoding; the collector keeps reporting the underlying
+fields in the snapshot API even when a panel no longer displays them.
+
+## Cards and series
+
+| Area | Content and semantics |
+| --- | --- |
+| CSI computations | Requests per minute and total (wire-derived counters). |
+| Links computed | Cumulative links; last request *N* links; average links per request over a 60 s window. A link is one `rx_node` entry summed over all `ChannelState`s of a reply (P2MP: one state per look-ahead step). |
+| Request latency | Router-measured reply latency: average of the last 10, p95, max, plus a sparkline. |
+| GPU / CPU | GPUtil (`dashboard/gpu.py`) and `/proc/stat` deltas (`dashboard/cpu.py`); `n/a` when unavailable. |
+| RT mode | Active preset and runtime buttons (see below). |
+| Look-ahead | Current and peak states = look-ahead depth × receiver count. Depth is the number of `ChannelState` entries of a reply; only replies with more than one state (genuine mode-3 LAH predictions) feed the tracker — single-state replies are the mode-2 fallback and would otherwise flicker the readout. The byte figure is a 48 B/state accounting estimate, not a wire measurement. |
+| Simulation time | Simulated time, speed factor versus wall clock, wall time. |
+| Nodes | Node count and mobility models from `sim_init`. |
+| Node map | Top-view silhouette of the scene meshes (edge projection of the Mitsuba XML via trimesh; trails from wire positions). No invented wall rectangles. |
+| Wideband path loss | `wb_loss = −10·log10(mean|h|²)` over subcarriers, reconstructed router-side from the raw CFR (TX-power independent). The snapshot additionally carries the MI-based effective-SNR series per link (`dashboard/snr_metric.py`), computed server-side from the same matrices when numpy is available. |
+| Configuration panel | `sim_init` and handshake fields (scenario, frequency, bandwidth, CSI dimensions, RT backend, RT mode, …); unreported fields show `—`. |
+
+## Session tabs and retention
+
+The router keeps one tab per ZMQ session. Active sessions plus the most
+recently closed ones are retained for post-run review (`recent_max=5`,
+`RouterDashboard` default). All dashboard state is in memory: a router
+restart clears the tabs (post-process a run's artifacts before
+restarting).
+
+## Runtime RT-mode control
+
+The RT-mode buttons (`1 fast`, `2 normal`, `3 ultra`) send
+`POST /api/rt_mode` with `{"mode": N}` and take effect with the next CSI
+request:
+
+| Preset | Parameters |
+| --- | --- |
+| 1 fast | depth 3 · 1 M paths/source · no diffuse reflection, no diffraction |
+| 2 normal | depth 5 · 1 M paths/source · all interactions (fork default) |
+| 3 ultra | depth 7 · 10 M paths/source · all interactions (assumption bundle) |
+
+Control works for both execution modes. In-process it calls
+`SionnaEnv.set_rt_mode`; with an isolated worker it uses the prefix-based
+control channel (`\x02` + JSON `{"mode": N}`, JSON ack — the CSI message
+proto is unchanged). The switch is journaled like any other control
+operation (`ReplayWorker.control`), so `rt_mode` survives a worker crash:
+journal replay → checkpoint restore → retry restores the selected mode
+(see [RT worker recovery](rt-worker-recovery.md)). The startup `--rt-mode`
+flag remains in-process-only; runtime switching is independent of it.
+
+## HTTP API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /` | Self-contained UI (`index.html`, cached at construction). |
+| `GET /healthz` | Liveness probe. |
+| `GET /api/sessions` | Session list for tabs (`{"sessions": [...], "default": N|null}`). |
+| `GET /api/snapshot?session=N` | Metrics snapshot: runtime counters, windows, look-ahead, links, snr series, config. |
+| `GET /api/walls?session=N` | Wall segments for the map. |
+| `GET /api/trajectory?session=N` | Node trail points. |
+| `GET /events?session=N` | Server-sent events (the UI falls back to snapshot polling if the stream drops). |
+| `POST /api/rt_mode` | Runtime RT-mode switch, `{"mode": N}`. |
+
+## Modules
+
+| Module | Role |
+| --- | --- |
+| `dashboard/router.py` | Router bridge: session lifecycle hooks, wire-derived metrics (links, look-ahead depth, Tc), rt_mode control, session registry. |
+| `dashboard/collector.py` | Thread-safe per-session metrics state; push events in, snapshot copies out. |
+| `dashboard/http_server.py` | Stdlib `ThreadingHTTPServer` with the endpoints above. |
+| `dashboard/index.html` | Self-contained UI (no external assets). |
+| `dashboard/attach.py` | Fail-soft entry point for `ns3sionna_server.py --dashboard`. |
+| `dashboard/cpu.py`, `dashboard/gpu.py` | System statistics, fail-soft. |
+| `dashboard/walls.py` | Scene wall silhouette from the Mitsuba XML (trimesh optional). |
+| `dashboard/snr_metric.py` | MI-based effective SNR mirroring the ns-3 SU-MIMO model (numpy optional). |
+
+## Tests
+
+Dashboard and worker tests live flat in `model/ns3sionna/tests/`
+(`test_dashboard_*.py`, `test_router_dashboard_hooks.py`,
+`test_rt_worker.py`). Run them from `model/ns3sionna`:
+
+```bash
+python -m pytest tests/test_dashboard_*.py tests/test_router_dashboard_hooks.py tests/test_rt_worker.py -q
+```
+
+The CPU regression workflow installs a pinned pytest and runs these
+modules as a dedicated step, so dashboard changes are covered on every
+push and pull request.

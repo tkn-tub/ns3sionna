@@ -101,6 +101,24 @@ The shared endpoint handles one ray-tracing request at a time. By default,
 ray tracing runs in an isolated worker with session checkpointing. See the
 [RT worker recovery guide](doc/rt-worker-recovery.md) for mode selection and limits.
 
+### Watch a live run in the web dashboard
+
+Add `--dashboard` (and optionally `--dashboard-port`, default 8080) to
+the ROUTER to serve a self-contained live UI plus JSON/SSE API for the
+running sessions: request counters and latency, computed links,
+look-ahead depth, GPU/CPU utilisation, the scene top-view with node
+trails, wideband path loss, and runtime RT-mode switching. The UI only
+shows values that arrive on the ZMQ wire, from router CLI arguments, or
+from the worker startup handshake — anything else renders as `—`.
+
+```bash
+python -u ns3sionna_router.py --bind tcp://127.0.0.1:5555 --rt-fast --dashboard
+```
+
+Open <http://localhost:8080> (through an SSH tunnel for remote hosts).
+The [dashboard reference](doc/dashboard.md) covers the cards, the HTTP
+API, session retention and the isolated-worker behaviour.
+
 ## MIMO PHY abstraction
 
 Sionna RT computes propagation delay, wideband path loss and complex
