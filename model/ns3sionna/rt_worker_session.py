@@ -10,14 +10,24 @@ from mimo_data_contract import ResourceLimits
 from rt_worker import CheckpointReply, ReplayWorker
 
 
-# Static RT/mobility config attributes reported to the supervisor's startup
-# handshake. Mirrors tgax.dashboard.router._REPORTED_RT_MOBILITY_ATTRS (the
-# two trees are deployed together; keep the lists in sync). These are set in
-# SionnaEnv.__init__ and never change during a run, so the one-shot handshake
-# carries them — no status channel needed. Reported via getattr(..., None) so
-# an old env copy missing one (e.g. rt_max_num_paths_per_src before patch
-# 007) degrades to None -> the dashboard shows "—", never a fabricated value.
+# RT/mobility config attributes reported to the supervisor's startup handshake.
+# Mirrors tgax.dashboard.router._REPORTED_RT_MOBILITY_ATTRS (the two trees are
+# deployed together; keep the lists in sync). These are set in SionnaEnv.__init__
+# and, in the current phase-2 build (no worker control channel yet), never change
+# during a run, so the one-shot handshake carries them — no status channel needed.
+#
+# rt_mode is the INITIAL bundle (1=fast / 2=normal / 3=ultra) chosen at init from
+# --rt_fast (or an explicit rt_mode). Once the phase-3 worker control channel
+# lands, set_rt_mode() can change the ACTIVE rt_mode (and the depth/samples/flags
+# it derives) between CSI requests; that live value is then reported by the
+# status channel and supersedes this initial one. Until then the initial value
+# is the only value, so reporting it here is accurate.
+#
+# Reported via getattr(..., None) so an old env copy missing one (e.g.
+# rt_max_num_paths_per_src before patch 007) degrades to None -> the dashboard
+# shows "—", never a fabricated value.
 _WORKER_REPORTED_CONFIG_ATTRS = (
+    "rt_mode",
     "rt_max_depth", "rt_samples_per_src", "rt_max_parallel_links",
     "rt_max_num_paths_per_src",
     "rt_los", "rt_specular_reflection", "rt_diffuse_reflection",
@@ -83,14 +93,17 @@ class SessionFactory:
             np.random.set_state(rng_state)
 
         dispatch.restore = restore
-        # Report the measured RT backend AND the static RT/mobility config to
-        # the supervisor's startup handshake so the dashboard shows real values
+        # Report the measured RT backend AND the RT/mobility config to the
+        # supervisor's startup handshake so the dashboard shows real values
         # instead of "—" (design rule: only generically known / measured
         # values). env.rt_backend / env.uses_gpu come from the worker's Mitsuba
-        # variant; the config bundle from SionnaEnv.__init__ (depth, samples,
-        # parallel links, render flags, mobility bbox / history limit). These
-        # are static per run, so the one-shot handshake carries them; the
-        # active rt_mode is NOT here (it is runtime state, phase 3).
+        # variant; the config bundle from SionnaEnv.__init__ (rt_mode, depth,
+        # samples, parallel links, render flags, mobility bbox / history limit).
+        # In this phase-2 build these are static per run, so the one-shot
+        # handshake carries them (rt_mode included as the initial bundle). The
+        # ACTIVE rt_mode after a runtime set_rt_mode() switch is runtime state
+        # for the phase-3 status channel; until that lands the initial value is
+        # the only value.
         dispatch.backend = {
             "rt_backend": getattr(env, "rt_backend", None),
             "uses_gpu": getattr(env, "uses_gpu", None),
