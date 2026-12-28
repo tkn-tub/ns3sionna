@@ -187,19 +187,30 @@ class IrsStage1Test(unittest.TestCase):
         self.assert_wall_channel(channels["after"], ("after",))
 
     def test_native_irs_wall_families_follow_moving_mimo_receiver_through_lookahead(self):
+        self.assert_moving_wall_channel("full", ("direct", "before", "after"))
+
+    def test_native_irs_double_wall_matches_analytic_channel(self):
+        channels, _, _ = self.run_native_client(0.7, "--irsWallPaths=double")
+        self.assert_wall_channel(channels["after"], ("double",), two_walls=True)
+
+    def test_native_irs_double_wall_with_moving_mimo_receiver_and_lookahead(self):
+        self.assert_moving_wall_channel("all", ("direct", "before", "after", "double"),
+                                        two_walls=True)
+
+    def assert_moving_wall_channel(self, mode, families, two_walls=False):
         channels, stdout, server_log = self.run_native_client(
-            0.7, "--irsWallPaths=full", "--switchProfile=1", "--movingRx=1", "--mimo=1",
+            0.7, f"--irsWallPaths={mode}", "--switchProfile=1", "--movingRx=1", "--mimo=1",
             samples=("before", "20ms", "30ms"))
         self.assertIn("switch_time_ns=10000000 snapshots_before=2 refreshed_snapshots=3", stdout)
         self.assertEqual(server_log.count("with LAH=3"), 2, server_log)
         for label, time_ns, revision in (("before", 10_000_000, 0), ("after", 10_000_000, 1),
                                          ("20ms", 20_000_000, 1), ("30ms", 30_000_000, 1)):
             with self.subTest(sample=label):
-                self.assert_wall_channel(channels[label], ("direct", "before", "after"),
-                                         time_ns, revision, ports=2)
+                self.assert_wall_channel(channels[label], families, time_ns, revision, ports=2,
+                                         two_walls=two_walls)
 
-    def assert_wall_channel(self, export, families, time_ns=0, revision=0, ports=1):
-        # Independent unfolded-plane reference. For this y=2 wall the x
+    def assert_wall_channel(self, export, families, time_ns=0, revision=0, ports=1, two_walls=False):
+        # Independent unfolded-plane reference. For either constant-y wall the x
         # component of the IRS arrival/departure vector is unchanged by unfolding.
         tx = np.array([2.0, -1.0, 1.5])
         rx = np.array([3.0 + 10 * time_ns / 1e9, 0.5, 1.5])
@@ -208,22 +219,36 @@ class IrsStage1Test(unittest.TestCase):
         tx_ports = tx + np.outer(port_offsets, [0, 1, 0])
         rx_ports = rx + np.outer(port_offsets, [-1, 0, 0])
         cells = np.array([[0, -CELL_PITCH_M / 2, 1.5], [0, CELL_PITCH_M / 2, 1.5]])
-        wall = complex(0.45, -0.3)
+        walls = [(2, complex(0.45, -0.3))]
+        if two_walls:
+            walls.append((-2, complex(0.32, 0.17)))
         gamma_cell = np.sqrt(0.8) * np.exp(1j * np.array([0, 0.7 + revision * np.pi]))
 
-        def mirror(port):
-            return np.array([port[0], 4 - port[1], port[2]])
+        def unfolded_legs(port):
+            direct = (port, 1)
+            reflected = [(np.array([port[0], 2 * y - port[1], port[2]]), gamma)
+                         for y, gamma in walls]
+            return direct, reflected
 
         def pair_paths(tx_port, rx_port):
+            tx_direct, tx_images = unfolded_legs(tx_port)
+            rx_direct, rx_images = unfolded_legs(rx_port)
+            families_to_legs = {
+                "direct": ([tx_direct], [rx_direct]),
+                "before": (tx_images, [rx_direct]),
+                "after": ([tx_direct], rx_images),
+                "double": (tx_images, rx_images),
+            }
             for family in families:
-                lit = mirror(tx_port) if family == "before" else tx_port
-                observed = mirror(rx_port) if family == "after" else rx_port
-                d_tx = np.linalg.norm(lit - cells, axis=1)
-                d_rx = np.linalg.norm(observed - cells, axis=1)
-                amplitude = (CELL_PITCH_M**2 / (4 * np.pi)
-                             * np.sqrt(lit[0] * observed[0]) / (d_tx * d_rx)**1.5)
-                yield (d_tx + d_rx) / LIGHT_SPEED_M_S, amplitude * gamma_cell * (
-                    1 if family == "direct" else wall)
+                incoming, outgoing = families_to_legs[family]
+                for lit, tx_gamma in incoming:
+                    for observed, rx_gamma in outgoing:
+                        d_tx = np.linalg.norm(lit - cells, axis=1)
+                        d_rx = np.linalg.norm(observed - cells, axis=1)
+                        amplitude = (CELL_PITCH_M**2 / (4 * np.pi)
+                                     * np.sqrt(lit[0] * observed[0]) / (d_tx * d_rx)**1.5)
+                        yield ((d_tx + d_rx) / LIGHT_SPEED_M_S,
+                               amplitude * gamma_cell * tx_gamma * rx_gamma)
 
         pairs = [list(pair_paths(t, r)) for r in rx_ports for t in tx_ports]
         first = min(delays.min() for pair in pairs for delays, _ in pair)

@@ -355,7 +355,7 @@ void
 SionnaHelper::ConfigurePassiveIrsPropagation(uint32_t paths,
                                             const std::vector<PassiveIrsWall>& walls)
 {
-    constexpr auto wallPaths = IRS_WALL_BEFORE | IRS_WALL_AFTER;
+    constexpr auto wallPaths = IRS_WALL_BEFORE | IRS_WALL_AFTER | IRS_WALL_BOTH_SIDES;
     if (!m_passiveIrs || paths == 0 || (paths & ~(IRS_DIRECT | wallPaths)) != 0 ||
         bool(paths & wallPaths) != !walls.empty() || walls.size() > 32)
     {

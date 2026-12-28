@@ -49,7 +49,7 @@ message PassiveIrsConfig {
     double column_pitch_m = 10;
     repeated double phase_rad = 11 [packed = true]; // one phase per cell at the design carrier
     double reflection_efficiency = 12; // reflected power fraction, [0,1]
-    // Bits 1, 2 and 4 select direct, wall before IRS, and wall after IRS.
+    // Flags 1, 2, 4 and 8 select direct, wall before, wall after, and walls on both sides.
     // Absent means direct only.
     optional uint32 path_mask = 13;
     repeated Wall walls = 14;

@@ -1,5 +1,7 @@
 """Scalar, one-sided aperture reference model for a static passive IRS."""
 
+from itertools import product
+
 import numpy as np
 
 from irs_wall import SpecularIrsWall
@@ -12,6 +14,7 @@ CELL_BLOCK_SIZE = 64
 IRS_DIRECT = 1
 IRS_WALL_BEFORE = 2
 IRS_WALL_AFTER = 4
+IRS_WALL_BOTH_SIDES = 8
 
 
 class PassiveIrs:
@@ -48,7 +51,7 @@ class PassiveIrs:
         self.field_efficiency = np.sqrt(config.reflection_efficiency)
         self.set_phase_profile(phases)
         self.path_mask = config.path_mask if config.HasField("path_mask") else IRS_DIRECT
-        wall_paths = IRS_WALL_BEFORE | IRS_WALL_AFTER
+        wall_paths = IRS_WALL_BEFORE | IRS_WALL_AFTER | IRS_WALL_BOTH_SIDES
         if (not self.path_mask or self.path_mask & ~(IRS_DIRECT | wall_paths)
                 or bool(self.path_mask & wall_paths) != bool(config.walls) or len(config.walls) > 32):
             raise ValueError("Invalid passive IRS path selection or wall list")
@@ -118,16 +121,26 @@ class PassiveIrs:
         return factors, delays
 
     def _path_legs(self, tx_ports, rx_ports, unobstructed):
-        tx_direct = self._port_legs(tx_ports, unobstructed)
-        rx_direct = self._port_legs(rx_ports, unobstructed)
+        if self.path_mask & (IRS_DIRECT | IRS_WALL_AFTER):
+            tx_direct = self._port_legs(tx_ports, unobstructed)
+        if self.path_mask & (IRS_DIRECT | IRS_WALL_BEFORE):
+            rx_direct = self._port_legs(rx_ports, unobstructed)
         if self.path_mask & IRS_DIRECT:
             yield tx_direct, rx_direct
+
+        # Trace each wall leg once. An ordered pair can use the same wall twice.
+        tx_walls = [self._wall_legs(tx_ports, wall, unobstructed) for wall in self.walls
+                    if self.path_mask & (IRS_WALL_BEFORE | IRS_WALL_BOTH_SIDES)]
+        rx_walls = [self._wall_legs(rx_ports, wall, unobstructed) for wall in self.walls
+                    if self.path_mask & (IRS_WALL_AFTER | IRS_WALL_BOTH_SIDES)]
         if self.path_mask & IRS_WALL_BEFORE:
-            for wall in self.walls:
-                yield self._wall_legs(tx_ports, wall, unobstructed), rx_direct
+            for leg in tx_walls:
+                yield leg, rx_direct
         if self.path_mask & IRS_WALL_AFTER:
-            for wall in self.walls:
-                yield tx_direct, self._wall_legs(rx_ports, wall, unobstructed)
+            for leg in rx_walls:
+                yield tx_direct, leg
+        if self.path_mask & IRS_WALL_BOTH_SIDES:
+            yield from product(tx_walls, rx_walls)
 
     def combine_channel(self, h_rt, rt_delays, offsets_hz, carrier_hz, tx_ports, rx_ports, unobstructed):
         """Add spherical-wave cell contributions to an [RX, TX, tone] CFR."""

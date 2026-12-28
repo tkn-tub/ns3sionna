@@ -48,7 +48,7 @@ main(int argc, char* argv[])
     cmd.AddValue("inBandDelayMs", "IRS controller processing delay in ms (-1 selects out-of-band)",
                  inBandDelayMs);
     cmd.AddValue("dropControl", "Address the command to an absent Wi-Fi device", dropControl);
-    cmd.AddValue("irsWallPaths", "Use the wall scene with direct, before, after, both or full IRS paths",
+    cmd.AddValue("irsWallPaths", "Use the wall scene with direct, before, after, both, full, double or all IRS paths",
                  irsWallPaths);
     cmd.AddValue("movingRx", "Move the lookahead receiver along +X at 10 m/s", movingRx);
     cmd.AddValue("mimo", "Use two copolarized ports at TX and RX", mimo);
@@ -82,6 +82,9 @@ main(int argc, char* argv[])
         {"after", SionnaHelper::IRS_WALL_AFTER},
         {"both", SionnaHelper::IRS_WALL_BEFORE | SionnaHelper::IRS_WALL_AFTER},
         {"full", SionnaHelper::IRS_DIRECT | SionnaHelper::IRS_WALL_BEFORE | SionnaHelper::IRS_WALL_AFTER},
+        {"double", SionnaHelper::IRS_WALL_BOTH_SIDES},
+        {"all", SionnaHelper::IRS_DIRECT | SionnaHelper::IRS_WALL_BEFORE |
+                    SionnaHelper::IRS_WALL_AFTER | SionnaHelper::IRS_WALL_BOTH_SIDES},
     };
     NS_ABORT_MSG_IF(wallScene && (!wallMasks.count(irsWallPaths) || !irs || inBand),
                     "The wall fixture requires a valid IRS path selection");
@@ -120,7 +123,9 @@ main(int argc, char* argv[])
         nodes.Get(2)->GetObject<MobilityModel>()->SetPosition(Vector(x + 0.35, y, z));
     }
 
-    SionnaHelper helper(wallScene ? "irs_wall/scene.xml" : "simple_room/simple_room.xml", serverUrl);
+    const bool twoWalls = irsWallPaths == "double" || irsWallPaths == "all";
+    const std::string wallSceneFile = twoWalls ? "irs_wall/two_walls.xml" : "irs_wall/scene.xml";
+    SionnaHelper helper(wallScene ? wallSceneFile : "simple_room/simple_room.xml", serverUrl);
     helper.SetMode(switchProfile ? SionnaHelper::MODE_P2MP_LAH : SionnaHelper::MODE_P2P);
     const int lookaheadLinks = inBand ? 6 : 3;
     helper.SetSubMode(switchProfile ? lookaheadLinks : SionnaHelper::SUB_MODE_IGNORED);
@@ -142,6 +147,10 @@ main(int argc, char* argv[])
         if (mask != SionnaHelper::IRS_DIRECT)
         {
             walls.push_back({Vector(2.25, 2, 1.5), -90, 4, 3, {0.45, -0.3}});
+        }
+        if (twoWalls)
+        {
+            walls.push_back({Vector(2.25, -2, 1.5), 90, 4, 3, {0.32, 0.17}});
         }
         helper.ConfigurePassiveIrsPropagation(mask, walls);
     }

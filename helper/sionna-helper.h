@@ -138,6 +138,7 @@ public:
         IRS_DIRECT = 1,
         IRS_WALL_BEFORE = 2,
         IRS_WALL_AFTER = 4,
+        IRS_WALL_BOTH_SIDES = 8,
     };
 
     struct PassiveIrsWall
