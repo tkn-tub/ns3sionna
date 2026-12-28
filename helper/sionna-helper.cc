@@ -7,8 +7,11 @@
  */
 
 #include "sionna-helper.h"
+#include <algorithm>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include "ns3/core-module.h"
 #include "ns3/mobility-module.h"
 #include "ns3/network-module.h"
@@ -43,6 +46,7 @@ SionnaHelper::SionnaHelper(std::string environment, std::string zmq_url): m_zmq_
 
 SionnaHelper::~SionnaHelper()
 {
+    RemovePassiveIrsInBandControl();
 }
 
 void
@@ -301,6 +305,284 @@ SionnaHelper::RandomVariableStreamMessage(ns3sionna::SimInitMessage::NodeInfo::R
 }
 
 void
+SionnaHelper::ConfigurePassiveIrs(const Vector& center,
+                                  double azimuthDegrees,
+                                  double elevationDegrees,
+                                  double rollDegrees,
+                                  uint32_t rows,
+                                  uint32_t columns,
+                                  double rowPitchMeters,
+                                  double columnPitchMeters,
+                                  const std::vector<double>& phasesRadians,
+                                  double reflectionEfficiency)
+{
+    const uint64_t cells = static_cast<uint64_t>(rows) * columns;
+    if (cells == 0 || cells > 4096 || phasesRadians.size() != cells ||
+        !std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) ||
+        !std::isfinite(azimuthDegrees) || !std::isfinite(elevationDegrees) ||
+        !std::isfinite(rollDegrees) || !std::isfinite(rowPitchMeters) || rowPitchMeters <= 0 ||
+        !std::isfinite(columnPitchMeters) || columnPitchMeters <= 0 ||
+        !std::isfinite(reflectionEfficiency) || reflectionEfficiency < 0 ||
+        reflectionEfficiency > 1)
+    {
+        throw std::invalid_argument("Invalid static passive IRS geometry, profile size or efficiency");
+    }
+
+    ns3sionna::PassiveIrsConfig panel;
+    panel.set_x_m(center.x);
+    panel.set_y_m(center.y);
+    panel.set_z_m(center.z);
+    panel.set_azimuth_deg(azimuthDegrees);
+    panel.set_elevation_deg(elevationDegrees);
+    panel.set_roll_deg(rollDegrees);
+    panel.set_rows(rows);
+    panel.set_columns(columns);
+    panel.set_row_pitch_m(rowPitchMeters);
+    panel.set_column_pitch_m(columnPitchMeters);
+    panel.set_reflection_efficiency(reflectionEfficiency);
+    for (double phase : phasesRadians)
+    {
+        if (!std::isfinite(phase))
+        {
+            throw std::invalid_argument("Static passive IRS phases must be finite");
+        }
+        panel.add_phase_rad(phase);
+    }
+    m_passiveIrs = std::move(panel);
+}
+
+void
+SionnaHelper::UpdatePassiveIrsProfile(const std::vector<double>& phasesRadians)
+{
+    if (phasesRadians.size() != m_activeIrsCells)
+    {
+        throw std::invalid_argument("Passive IRS update requires one phase per cell");
+    }
+
+    ApplyDueIrsProfiles();
+    ns3sionna::IrsProfileUpdate update;
+    for (double phase : phasesRadians)
+    {
+        if (!std::isfinite(phase))
+        {
+            throw std::invalid_argument("Passive IRS phases must be finite");
+        }
+        update.add_phase_rad(phase);
+    }
+    SendIrsProfileUpdate(std::move(update));
+}
+
+void
+SionnaHelper::FocusPassiveIrs(Ptr<const Node> transmitter,
+                              Ptr<const Node> receiver,
+                              double phaseOffsetRadians)
+{
+    if (!transmitter || !receiver || !std::isfinite(phaseOffsetRadians))
+    {
+        throw std::invalid_argument("Passive IRS focus requires TX and RX nodes and a finite offset");
+    }
+    ApplyDueIrsProfiles();
+    ns3sionna::IrsProfileUpdate update;
+    auto* focus = update.mutable_focus();
+    focus->set_tx_node(transmitter->GetId());
+    focus->set_rx_node(receiver->GetId());
+    focus->set_phase_offset_rad(phaseOffsetRadians);
+    SendIrsProfileUpdate(std::move(update));
+}
+
+void
+SionnaHelper::FocusPassiveIrs(Ptr<const Node> transmitter,
+                              const Vector& targetPointMeters,
+                              double phaseOffsetRadians)
+{
+    if (!transmitter || !std::isfinite(phaseOffsetRadians) ||
+        !std::isfinite(targetPointMeters.x) || !std::isfinite(targetPointMeters.y) ||
+        !std::isfinite(targetPointMeters.z))
+    {
+        throw std::invalid_argument("Passive IRS focus requires a TX node, finite target and finite offset");
+    }
+    ApplyDueIrsProfiles();
+    ns3sionna::IrsProfileUpdate update;
+    auto* focus = update.mutable_focus();
+    focus->set_tx_node(transmitter->GetId());
+    focus->set_phase_offset_rad(phaseOffsetRadians);
+    auto* point = focus->mutable_point();
+    point->set_x_m(targetPointMeters.x);
+    point->set_y_m(targetPointMeters.y);
+    point->set_z_m(targetPointMeters.z);
+    SendIrsProfileUpdate(std::move(update));
+}
+
+void
+SionnaHelper::InstallPassiveIrsInBandControl(Ptr<NetDevice> receiver, Time delay)
+{
+    if (!receiver || !receiver->GetNode() || delay < Time(0) ||
+        m_activeIrsCells == 0 || m_irsControlNode)
+    {
+        throw std::invalid_argument(
+            "IRS in-band control requires an active panel, one receiver and a nonnegative delay");
+    }
+    m_irsControlNode = receiver->GetNode();
+    m_irsReconfigurationDelay = delay;
+    m_irsControlNode->RegisterProtocolHandler(
+        MakeCallback(&SionnaHelper::ReceivePassiveIrsProfile, this),
+        IRS_CONTROL_PROTOCOL,
+        receiver);
+}
+
+bool
+SionnaHelper::SendPassiveIrsProfile(Ptr<NetDevice> sender,
+                                   const Address& destination,
+                                   const std::vector<double>& phasesRadians)
+{
+    if (!sender || phasesRadians.empty() ||
+        !std::all_of(phasesRadians.begin(), phasesRadians.end(),
+                     [](double phase) { return std::isfinite(phase); }))
+    {
+        throw std::invalid_argument("IRS in-band control requires a sender and finite phases");
+    }
+
+    ns3sionna::IrsProfileUpdate update;
+    for (double phase : phasesRadians)
+    {
+        update.add_phase_rad(phase);
+    }
+    if (update.ByteSizeLong() > sender->GetMtu())
+    {
+        throw std::invalid_argument("IRS control frame exceeds the sender MTU");
+    }
+    const auto bytes = update.SerializeAsString();
+    auto packet = Create<Packet>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+    return sender->Send(packet, destination, IRS_CONTROL_PROTOCOL);
+}
+
+void
+SionnaHelper::ReceivePassiveIrsProfile(Ptr<NetDevice>,
+                                      Ptr<const Packet> packet,
+                                      uint16_t,
+                                      const Address&,
+                                      const Address&,
+                                      NetDevice::PacketType)
+{
+    std::vector<uint8_t> bytes(packet->GetSize());
+    packet->CopyData(bytes.data(), bytes.size());
+    ns3sionna::IrsProfileUpdate update;
+    if (bytes.empty() || !update.ParseFromArray(bytes.data(), bytes.size()) ||
+        update.revision() != 0 || update.time_ns() != 0 || update.has_focus() ||
+        static_cast<uint32_t>(update.phase_rad_size()) != m_activeIrsCells ||
+        !std::all_of(update.phase_rad().begin(), update.phase_rad().end(),
+                     [](double phase) { return std::isfinite(phase); }))
+    {
+        NS_LOG_WARN("Ignoring invalid IRS control frame");
+        return;
+    }
+
+    const bool schedule = m_pendingIrsProfiles.empty();
+    m_pendingIrsProfiles.push_back({Simulator::Now() + m_irsReconfigurationDelay, std::move(update)});
+    if (m_irsReconfigurationDelay.IsZero())
+    {
+        ApplyDueIrsProfiles();
+    }
+    else if (schedule)
+    {
+        m_irsActivationEvent = Simulator::Schedule(m_irsReconfigurationDelay,
+                                                   &SionnaHelper::ApplyDueIrsProfiles,
+                                                   this);
+    }
+}
+
+void
+SionnaHelper::ApplyDueIrsProfiles()
+{
+    const Time now = Simulator::Now();
+    if (m_pendingIrsProfiles.empty() || m_pendingIrsProfiles.front().activation > now)
+    {
+        return;
+    }
+
+    m_irsActivationEvent.Cancel();
+    do
+    {
+        auto update = std::move(m_pendingIrsProfiles.front().update);
+        m_pendingIrsProfiles.pop_front();
+        SendIrsProfileUpdate(std::move(update));
+    } while (!m_pendingIrsProfiles.empty() && m_pendingIrsProfiles.front().activation <= now);
+
+    if (!m_pendingIrsProfiles.empty())
+    {
+        m_irsActivationEvent = Simulator::Schedule(m_pendingIrsProfiles.front().activation - now,
+                                                   &SionnaHelper::ApplyDueIrsProfiles,
+                                                   this);
+    }
+}
+
+void
+SionnaHelper::RemovePassiveIrsInBandControl()
+{
+    if (!m_pendingIrsProfiles.empty())
+    {
+        m_irsActivationEvent.Cancel();
+        m_pendingIrsProfiles.clear();
+    }
+    if (m_irsControlNode)
+    {
+        m_irsControlNode->UnregisterProtocolHandler(
+            MakeCallback(&SionnaHelper::ReceivePassiveIrsProfile, this));
+        m_irsControlNode = nullptr;
+    }
+}
+
+void
+SionnaHelper::SendIrsProfileUpdate(ns3sionna::IrsProfileUpdate update)
+{
+    if (m_activeIrsCells == 0)
+    {
+        throw std::invalid_argument("Passive IRS update requires an active panel");
+    }
+    update.set_revision(m_irsRevision + 1);
+    update.set_time_ns(Simulator::Now().GetNanoSeconds());
+
+    ns3sionna::Wrapper wrapper;
+    wrapper.mutable_irs_profile_update()->Swap(&update);
+    ns3sionna::Wrapper reply;
+    try
+    {
+        const auto bytes = wrapper.SerializeAsString();
+        const auto sent = m_zmq_socket.send(zmq::buffer(bytes), zmq::send_flags::dontwait);
+        NS_ABORT_MSG_IF(!sent, "Failed to send passive IRS update");
+        zmq::pollitem_t item = {m_zmq_socket.handle(), 0, ZMQ_POLLIN, 0};
+        zmq::poll(&item, 1, std::chrono::seconds(90));
+        NS_ABORT_MSG_IF(!(item.revents & ZMQ_POLLIN), "Passive IRS update acknowledgement timed out");
+        zmq::message_t response;
+        const auto received = m_zmq_socket.recv(response, zmq::recv_flags::dontwait);
+        NS_ABORT_MSG_IF(!received || !reply.ParseFromArray(response.data(), response.size()) ||
+                            !reply.has_irs_profile_update_ack(),
+                        "Passive IRS update outcome is unknown");
+    }
+    catch (const zmq::error_t& error)
+    {
+        NS_ABORT_MSG("Passive IRS update transport failed: " << error.what());
+    }
+
+    const auto& ack = reply.irs_profile_update_ack();
+    if (!ack.error_msg().empty())
+    {
+        NS_ABORT_MSG_IF(ack.revision() != m_irsRevision, "Passive IRS revisions disagree after rejection");
+        throw std::invalid_argument(ack.error_msg());
+    }
+    NS_ABORT_MSG_IF(ack.revision() != wrapper.irs_profile_update().revision(),
+                    "Unexpected passive IRS revision");
+    m_irsRevision = ack.revision();
+    ++m_irsChannelGeneration;
+}
+
+uint64_t
+SionnaHelper::GetIrsChannelGeneration() const
+{
+    return m_irsChannelGeneration;
+}
+
+void
 SionnaHelper::Start()
 {
     std::cout << "ns3sionna configured for mode: " << m_mode << ", submode: " << m_sub_mode << std::endl;
@@ -322,6 +604,10 @@ SionnaHelper::Start()
     simulation_info->set_subcarrier_spacing(m_subcarrier_spacing);
     simulation_info->set_mode(m_mode);
     simulation_info->set_sub_mode(m_sub_mode);
+    if (m_passiveIrs)
+    {
+        simulation_info->mutable_passive_irs()->CopyFrom(*m_passiveIrs);
+    }
 
     NodeContainer c = NodeContainer::GetGlobal();
     for (auto iter = c.Begin(); iter != c.End(); ++iter)
@@ -405,6 +691,14 @@ SionnaHelper::Start()
     if (reply_wrapper.has_sim_ack())
     {
         if (reply_wrapper.sim_ack().no_error()) {
+            NS_ABORT_MSG_IF(m_passiveIrs && !reply_wrapper.sim_ack().passive_irs_configured(),
+                            "Sionna server did not confirm the requested passive IRS");
+            if (m_passiveIrs)
+            {
+                m_activeIrsCells = m_passiveIrs->phase_rad_size();
+                m_irsRevision = 0;
+                ++m_irsChannelGeneration;
+            }
             std::cout << "ns3sionna: connection ... OK" << std::endl;
         } else
         {
@@ -419,6 +713,8 @@ SionnaHelper::Start()
 void
 SionnaHelper::Destroy()
 {
+    RemovePassiveIrsInBandControl();
+
     // Prepare the request message
     ns3sionna::Wrapper wrapper;
     wrapper.mutable_sim_close_request();
@@ -442,6 +738,11 @@ SionnaHelper::Destroy()
     reply_wrapper.ParseFromArray(zmq_reply.data(), zmq_reply.size());
 
     NS_ASSERT_MSG(reply_wrapper.has_sim_ack(), "Reply after close request is not an ack.");
+    if (m_activeIrsCells != 0)
+    {
+        m_activeIrsCells = 0;
+        ++m_irsChannelGeneration;
+    }
 
     // Close socket
     m_zmq_socket.close();

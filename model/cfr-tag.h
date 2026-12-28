@@ -21,6 +21,7 @@
 #define CFR_TAG_H
 
 #include "ns3/tag.h"
+#include "ns3/nstime.h"
 #include "ns3/simple-ref-count.h"
 #include <vector>      // For std::vector
 #include <complex>     // For std::complex<double>
@@ -57,6 +58,33 @@ public:
 private:
     std::vector<std::complex<double>> m_complexes;  // complex CFR per OFDM subcarriers
     double m_pathloss; // the propagation pathloss
+};
+
+/** Describes the IRS state and port layout of the accompanying CFRTag. */
+class IrsCsiMetadataTag : public Tag
+{
+public:
+    static TypeId GetTypeId();
+    TypeId GetInstanceTypeId() const override;
+
+    void SetSample(uint64_t revision, Time timestamp, uint32_t tones, uint32_t rxPorts, uint32_t txPorts);
+    uint64_t GetRevision() const;
+    Time GetCsiTimestamp() const;
+    uint32_t GetNumSubcarriers() const;
+    uint32_t GetNumRxPorts() const;
+    uint32_t GetNumTxPorts() const;
+
+    uint32_t GetSerializedSize() const override;
+    void Serialize(TagBuffer buffer) const override;
+    void Deserialize(TagBuffer buffer) override;
+    void Print(std::ostream& os) const override;
+
+private:
+    uint64_t m_revision{0};
+    Time m_timestamp;
+    uint32_t m_tones{0};
+    uint32_t m_rxPorts{0};
+    uint32_t m_txPorts{0};
 };
 
 } // namespace ns3

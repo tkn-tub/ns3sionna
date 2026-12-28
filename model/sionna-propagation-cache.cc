@@ -247,6 +247,24 @@ SionnaPropagationCache::GetPropagationChannelMatrix(Ptr<const MobilityModel> a,
     Ptr<MobilityModel> tmp_b = ConstCast<MobilityModel>(b);
     CacheEntry uncached;
     const auto& entry = GetPropagationData(tmp_a, tmp_b, uncached);
+    return GetDirectedChannel(entry, a, b);
+}
+
+SionnaChannelSample
+SionnaPropagationCache::GetPropagationChannelSample(Ptr<const MobilityModel> a,
+                                                    Ptr<const MobilityModel> b) const
+{
+    CacheEntry uncached;
+    const auto& entry = GetPropagationData(ConstCast<MobilityModel>(a), ConstCast<MobilityModel>(b), uncached);
+    return {entry.m_start_time, entry.m_delay, entry.m_loss, entry.m_irsProfileRevision,
+            entry.m_freq, GetDirectedChannel(entry, a, b)};
+}
+
+MimoChannelMatrix
+SionnaPropagationCache::GetDirectedChannel(const CacheEntry& entry,
+                                          Ptr<const MobilityModel> a,
+                                          Ptr<const MobilityModel> b) const
+{
     if (!IsReciprocalUplink(a->GetObject<Node>()->GetId(), b->GetObject<Node>()->GetId()))
     {
         return entry.m_cfr;
@@ -491,6 +509,10 @@ SionnaPropagationCache::DeserializeMultiUserChannelSnapshot(
     MultiUserChannelSnapshot snapshot{NanoSeconds(message.start_time()),
                                       MultiUserChannelDirection::DOWNLINK,
                                       {}};
+    if (message.has_irs_profile_revision())
+    {
+        snapshot.irsProfileRevision = message.irs_profile_revision();
+    }
     snapshot.users.reserve(ordered.size());
     for (const auto* user : ordered)
     {
@@ -519,7 +541,12 @@ SionnaPropagationCache::DeserializeMultiUserChannelSnapshot(
 void
 SionnaPropagationCache::SetSionnaHelper(SionnaHelper &sionnaHelper)
 {
-    m_sionnaHelper = &sionnaHelper;
+    if (m_sionnaHelper != &sionnaHelper)
+    {
+        ClearSnapshots();
+        m_sionnaHelper = &sionnaHelper;
+        m_irsChannelGeneration = sionnaHelper.GetIrsChannelGeneration();
+    }
 }
 
 SionnaHelper*
@@ -535,9 +562,7 @@ SionnaPropagationCache::SetCaching(bool caching)
     if (!caching)
     {
         // Disabling also releases snapshots retained by earlier enabled requests.
-        m_cache.clear();
-        m_storage.links = m_storage.snapshots = m_storage.payloadBytes = m_storage.capacityBytes = 0;
-        m_nextExpiry = Time::Max();
+        ClearSnapshots();
     }
 }
 
@@ -593,8 +618,27 @@ SionnaPropagationCache::UpdateStoragePeaks() const
 }
 
 void
+SionnaPropagationCache::ClearSnapshots() const
+{
+    m_cache.clear();
+    m_storage.links = m_storage.snapshots = m_storage.payloadBytes = m_storage.capacityBytes = 0;
+    m_nextExpiry = Time::Max();
+}
+
+void
 SionnaPropagationCache::PurgeExpired(Time now) const
 {
+    if (m_sionnaHelper)
+    {
+        m_sionnaHelper->ApplyDueIrsProfiles();
+    }
+    if (m_sionnaHelper && m_irsChannelGeneration != m_sionnaHelper->GetIrsChannelGeneration())
+    {
+        // The entire lookahead batch belongs to the old profile, including
+        // samples whose validity interval has not started yet.
+        ClearSnapshots();
+        m_irsChannelGeneration = m_sionnaHelper->GetIrsChannelGeneration();
+    }
     // Validity is inclusive. Scan only after the earliest retained end time.
     if (now <= m_nextExpiry)
     {
@@ -926,6 +970,10 @@ SionnaPropagationCache::GetPropagationData(Ptr<MobilityModel> a, Ptr<MobilityMod
 
             // Frequencies remain one value per subcarrier, independent of antennas.
             entry.m_freq = std::move(frequencies);
+            if (csiMessage.has_irs_profile_revision())
+            {
+                entry.m_irsProfileRevision = csiMessage.irs_profile_revision();
+            }
 
             pendingEntries.emplace_back(otherkey, std::move(entry));
         }

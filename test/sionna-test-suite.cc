@@ -20,6 +20,7 @@
 #include "ns3/mimo-precoding-matrix.h"
 #include "ns3/multi-model-spectrum-channel.h"
 #include "ns3/simulator.h"
+#include "ns3/cfr-tag.h"
 #include "ns3/rng-seed-manager.h"
 #include "ns3/sionna-helper.h"
 #include "ns3/sionna-mobility-model.h"
@@ -3786,6 +3787,7 @@ class HeDlMuMimoSpectrumPpduIntegrationTest : public TestCase
         }
         auto snapshot =
             MakeDlMuSnapshot({{3, user3Channel}, {9, user9Channel}});
+        snapshot.irsProfileRevision = 19;
         const std::vector<double> pathLossDb{6.0, 12.0};
         for (std::size_t index = 0; index < snapshot.users.size(); ++index)
         {
@@ -3839,6 +3841,21 @@ class HeDlMuMimoSpectrumPpduIntegrationTest : public TestCase
                 params,
                 apNode.Get(0)->GetObject<MobilityModel>(),
                 staNodes.Get(index)->GetObject<MobilityModel>());
+            IrsCsiMetadataTag irsMetadata;
+            const auto payload = psdus.at(staIds[index])->GetPayload(0);
+            NS_TEST_ASSERT_MSG_EQ(payload->PeekPacketTag(irsMetadata), true,
+                                  "The addressed MU payload must carry IRS CSI metadata");
+            NS_TEST_ASSERT_MSG_EQ(irsMetadata.GetRevision(), 19, "Packet revision differs from snapshot");
+            NS_TEST_ASSERT_MSG_EQ(irsMetadata.GetCsiTimestamp(), snapshot.csiTimestamp,
+                                  "Packet CSI timestamp differs from snapshot");
+            NS_TEST_ASSERT_MSG_EQ(irsMetadata.GetNumSubcarriers(), numSubcarriers,
+                                  "Packet CSI layout has an unexpected tone count");
+            NS_TEST_ASSERT_MSG_EQ(irsMetadata.GetNumRxPorts(), 1, "Packet CSI RX port count differs");
+            NS_TEST_ASSERT_MSG_EQ(irsMetadata.GetNumTxPorts(), 2, "Packet CSI TX port count differs");
+            CFRTag cfrTag;
+            NS_TEST_ASSERT_MSG_EQ(payload->PeekPacketTag(cfrTag), true, "Packet is missing its CFR");
+            NS_TEST_ASSERT_MSG_EQ(cfrTag.GetComplexes().size(), 2 * numSubcarriers,
+                                  "Packet CFR and IRS metadata have different dimensions");
             const auto userRuBand =
                 DynamicCast<HePhy>(staPhys[index]->GetPhyEntity(WIFI_MOD_CLASS_HE))
                     ->GetRuBandForRx(ppduTxVector, staIds[index]);
