@@ -22,11 +22,24 @@
 
 #include "../model/message.pb.h"
 #include "sionna-utils.h"
+#include "ns3/address.h"
+#include "ns3/event-id.h"
+#include "ns3/net-device.h"
+#include "ns3/nstime.h"
+#include "ns3/ptr.h"
+#include "ns3/vector.h"
+#include <complex>
+#include <deque>
 #include <map>
+#include <optional>
+#include <vector>
 #include <zmq.hpp>
 
 namespace ns3
 {
+
+class Node;
+class SionnaPropagationCache;
 
 /**
  * This helper is used to configure the ns3sionna framework.
@@ -101,6 +114,93 @@ public:
                                   double elevationDegrees,
                                   double rollDegrees);
 
+    /**
+     * Configure one static passive IRS for the next Start().
+     * Select iso/V arrays at both ends.
+     * The front is local +X, rows increase along +Z and columns along +Y.
+     * Angles are in degrees. Rotation is Rz(azimuth) Ry(-elevation) Rx(roll).
+     * Cell pitches are in meters and phases are in radians, in row-major order.
+     * reflectionEfficiency is the reflected power fraction in [0,1].
+     */
+    void ConfigurePassiveIrs(const Vector& center,
+                             double azimuthDegrees,
+                             double elevationDegrees,
+                             double rollDegrees,
+                             uint32_t rows,
+                             uint32_t columns,
+                             double rowPitchMeters,
+                             double columnPitchMeters,
+                             const std::vector<double>& phasesRadians,
+                             double reflectionEfficiency = 1.0);
+
+    enum PassiveIrsPath : uint32_t
+    {
+        IRS_DIRECT = 1,
+        IRS_WALL_BEFORE = 2,
+        IRS_WALL_AFTER = 4,
+        IRS_WALL_BOTH_SIDES = 8,
+    };
+
+    struct PassiveIrsWall
+    {
+        Vector centerMeters;
+        double azimuthDegrees; // front normal measured from +X around +Z
+        double widthMeters;
+        double heightMeters;
+        std::complex<double> reflection; // copolar field coefficient
+    };
+
+    /**
+     * Select a nonempty combination of PassiveIrsPath flags for the next Start().
+     * Call after ConfigurePassiveIrs(). Walls must coincide with finite vertical
+     * surfaces in the RT scene. List each physical surface once.
+     */
+    void ConfigurePassiveIrsPropagation(uint32_t paths,
+                                        const std::vector<PassiveIrsWall>& walls = {});
+
+    /**
+     * Apply a complete row-major phase profile at Simulator::Now().
+     * Call from the ns-3 simulation thread after Start(). The call returns
+     * only after the server confirms the new revision. Invalid profiles and
+     * explicit server rejections throw without changing the active revision.
+     */
+    void UpdatePassiveIrsProfile(const std::vector<double>& phasesRadians);
+
+    /**
+     * Focus the panel for illumination from transmitter. Sionna evaluates
+     * node positions at Simulator::Now() and holds the resulting profile
+     * until the next IRS update. The optional common offset is in radians.
+     */
+    void FocusPassiveIrs(Ptr<const Node> transmitter,
+                         Ptr<const Node> receiver,
+                         double phaseOffsetRadians = 0.0);
+    void FocusPassiveIrs(Ptr<const Node> transmitter,
+                         const Vector& targetPointMeters,
+                         double phaseOffsetRadians = 0.0);
+
+    /** Experimental local EtherType carrying an explicit IRS phase profile. */
+    static constexpr uint16_t IRS_CONTROL_PROTOCOL = 0x88b5;
+
+    /**
+     * Listen on one controller device after Start(). A valid, successfully received
+     * profile becomes active delay after reception. Delay is fixed for this installation.
+     * The channel switches atomically, and profiles with the same deadline apply in
+     * reception order. Destroy() cancels pending profiles and detaches the listener.
+     */
+    void InstallPassiveIrsInBandControl(Ptr<NetDevice> receiver, Time delay);
+
+    /**
+     * Send a unicast control frame over the supplied device. The result indicates
+     * whether the device accepted the packet, as in NetDevice::Send.
+     * The receiver checks the number of cells against its active panel.
+     */
+    static bool SendPassiveIrsProfile(Ptr<NetDevice> sender,
+                                      const Address& destination,
+                                      const std::vector<double>& phasesRadians);
+
+    /** Generation used by propagation caches to invalidate their snapshots. */
+    uint64_t GetIrsChannelGeneration() const;
+
     /** Remove all explicit node-orientation overrides. */
     void ClearNodeOrientations();
     /**
@@ -169,6 +269,19 @@ private:
                                const std::string& pattern,
                                const std::string& polarization);
 
+    void SendIrsProfileUpdate(ns3sionna::IrsProfileUpdate update);
+    // A channel lookup at the deadline must see the update even if its event was
+    // enqueued before the activation event.
+    friend class SionnaPropagationCache;
+    void ApplyDueIrsProfiles();
+    void RemovePassiveIrsInBandControl();
+    void ReceivePassiveIrsProfile(Ptr<NetDevice> device,
+                                  Ptr<const Packet> packet,
+                                  uint16_t protocol,
+                                  const Address& source,
+                                  const Address& destination,
+                                  NetDevice::PacketType packetType);
+
     void SetFrequency(int frequency); // in MHz
     void SetChannelBandwidth(int channel_bw); // in MHz
     void SetFFTSize(int fft_size);
@@ -189,6 +302,19 @@ private:
     AntennaArrayConfiguration m_txArray;
     AntennaArrayConfiguration m_rxArray;
     std::map<uint32_t, NodeOrientation> m_nodeOrientations;
+    std::optional<ns3sionna::PassiveIrsConfig> m_passiveIrs;
+    uint32_t m_activeIrsCells{0};
+    uint64_t m_irsRevision{0};
+    uint64_t m_irsChannelGeneration{0};
+    struct PendingIrsProfile
+    {
+        Time activation;
+        ns3sionna::IrsProfileUpdate update;
+    };
+    Ptr<Node> m_irsControlNode;
+    Time m_irsReconfigurationDelay;
+    EventId m_irsActivationEvent;
+    std::deque<PendingIrsProfile> m_pendingIrsProfiles;
     uint64_t m_rtStream{0};
     uint64_t m_mobilityStream{1};
     std::string m_time_evo_model; // position or doppler based

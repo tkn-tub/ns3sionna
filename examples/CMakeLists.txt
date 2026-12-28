@@ -38,6 +38,12 @@ build_lib_example(
 )
 
 build_lib_example(
+        NAME ns3sionna-example-passive-irs
+        SOURCE_FILES example-passive-irs.cc
+        LIBRARIES_TO_LINK ${libsionna} ${libmobility} ${libnetwork} ${libspectrum} ${libwifi}
+)
+
+build_lib_example(
         NAME ns3sionna-example-mobility-sionna
         SOURCE_FILES example-mobility-sionna.cc
         LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libbuildings} ${libinternet} ${libapplications}

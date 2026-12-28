@@ -125,9 +125,9 @@ class ReplayWorker:
 
         The journal stores prefixed wire bytes, so a journaled control
         command (``\\x02``, e.g. a runtime rt_mode switch) is replayed as a
-        control command. The checkpoint pickle only carries
-        ``(sim_time, node_info, rng_state)`` and never rt_mode, so the
-        restored mobility state cannot clobber the replayed control state.
+        control command. The checkpoint pickle carries committed simulation
+        state and the last IRS update. It excludes rt_mode so the restored
+        state cannot clobber the replayed RT preset.
         """
         for committed in self._journal:
             self._exchange(committed)

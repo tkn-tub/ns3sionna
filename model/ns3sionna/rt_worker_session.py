@@ -54,6 +54,16 @@ class SessionFactory:
             raise RuntimeError(f"CUDA ray tracing required, got {mitsuba.variant()}")
         env = SionnaEnv(model_folder=self.model_folder, rt_fast=self.rt_fast,
                         default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
+        return self._dispatch_for_env(env)
+
+    def _dispatch_for_env(self, env):
+        def checkpoint(reply):
+            # Only trusted local worker/supervisor IPC carries this state.
+            update = env.last_irs_update
+            profile = None if update is None else (update.SerializeToString(), env.passive_irs.phases)
+            state = pickle.dumps((env.sim_time, env.node_info, np.random.get_state(), profile),
+                                 protocol=pickle.HIGHEST_PROTOCOL)
+            return CheckpointReply(reply.SerializeToString(), state)
 
         def dispatch(payload):
             request = message_pb2.Wrapper.FromString(payload)
@@ -62,14 +72,14 @@ class SessionFactory:
             if operation == "sim_init_msg":
                 init = request.sim_init_msg
                 if self.static_checkpoint and (
-                    init.mode not in (SionnaEnv.MODE_P2P, SionnaEnv.MODE_P2MP)
+                    init.mode not in (env.MODE_P2P, env.MODE_P2MP)
                     or init.time_evo_model != "position"
                     or len(init.nodes) < 2
                     or any(not node.HasField("constant_position_model") for node in init.nodes)
                 ):
                     raise ValueError("Static checkpoint requires fixed positions and explicit position-based P2P or P2MP")
                 if self.mobility_checkpoint and (
-                    init.mode not in (-1, SionnaEnv.MODE_P2P, SionnaEnv.MODE_P2MP, SionnaEnv.MODE_P2MP_LAH)
+                    init.mode not in (-1, env.MODE_P2P, env.MODE_P2MP, env.MODE_P2MP_LAH)
                     or init.time_evo_model != "position"
                 ):
                     raise ValueError("Mobility checkpoint requires position-based P2P, P2MP or lookahead")
@@ -81,16 +91,20 @@ class SessionFactory:
                 env.compute_cfr(request.channel_state_request, reply)
                 env.resource_limits.check(reply.ByteSize(), "reply_bytes")
                 if self.mobility_checkpoint:
-                    # Only trusted local worker/supervisor IPC carries this state.
-                    state = pickle.dumps((env.sim_time, env.node_info, np.random.get_state()),
-                                         protocol=pickle.HIGHEST_PROTOCOL)
-                    return CheckpointReply(reply.SerializeToString(), state)
+                    return checkpoint(reply)
+            elif operation == "irs_profile_update":
+                env.update_irs_profile(request.irs_profile_update, reply)
+                if ((self.static_checkpoint or self.mobility_checkpoint)
+                        and not reply.irs_profile_update_ack.error_msg):
+                    return checkpoint(reply)
             else:
                 raise ValueError(f"Unsupported worker operation: {operation}")
             return reply.SerializeToString()
 
         def restore(state):
-            env.sim_time, env.node_info, rng_state = pickle.loads(state)
+            env.sim_time, env.node_info, rng_state, profile = pickle.loads(state)
+            if profile is not None:
+                env.restore_irs_profile(*profile)
             np.random.set_state(rng_state)
 
         def control(payload):
@@ -211,6 +225,13 @@ class IsolatedSession:
                                    "worker rejected the rt_mode control command")
             self.rt_mode = reply["mode"]
             return reply["preset"]
+
+    def update_irs_profile(self, update, reply):
+        wrapper = message_pb2.Wrapper()
+        wrapper.irs_profile_update.CopyFrom(update)
+        with self._lock:
+            reply.ParseFromString(self.worker.request(
+                wrapper.SerializeToString(), remember=not self.checkpoint_only))
 
     def release(self):
         self.worker.close()

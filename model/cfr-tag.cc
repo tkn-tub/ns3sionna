@@ -127,4 +127,95 @@ CFRTag::Print (std::ostream &os) const
     os << ", Pathloss=" << m_pathloss << "dB";
 }
 
+NS_OBJECT_ENSURE_REGISTERED(IrsCsiMetadataTag);
+
+TypeId
+IrsCsiMetadataTag::GetTypeId()
+{
+    static TypeId tid = TypeId("ns3::IrsCsiMetadataTag")
+                            .SetParent<Tag>()
+                            .SetGroupName("Sionna")
+                            .AddConstructor<IrsCsiMetadataTag>();
+    return tid;
+}
+
+TypeId
+IrsCsiMetadataTag::GetInstanceTypeId() const
+{
+    return GetTypeId();
+}
+
+void
+IrsCsiMetadataTag::SetSample(uint64_t revision, Time timestamp, uint32_t tones,
+                            uint32_t rxPorts, uint32_t txPorts)
+{
+    m_revision = revision;
+    m_timestamp = timestamp;
+    m_tones = tones;
+    m_rxPorts = rxPorts;
+    m_txPorts = txPorts;
+}
+
+uint64_t
+IrsCsiMetadataTag::GetRevision() const
+{
+    return m_revision;
+}
+
+Time
+IrsCsiMetadataTag::GetCsiTimestamp() const
+{
+    return m_timestamp;
+}
+
+uint32_t
+IrsCsiMetadataTag::GetNumSubcarriers() const
+{
+    return m_tones;
+}
+
+uint32_t
+IrsCsiMetadataTag::GetNumRxPorts() const
+{
+    return m_rxPorts;
+}
+
+uint32_t
+IrsCsiMetadataTag::GetNumTxPorts() const
+{
+    return m_txPorts;
+}
+
+uint32_t
+IrsCsiMetadataTag::GetSerializedSize() const
+{
+    return 2 * sizeof(uint64_t) + 3 * sizeof(uint32_t);
+}
+
+void
+IrsCsiMetadataTag::Serialize(TagBuffer buffer) const
+{
+    buffer.WriteU64(m_revision);
+    buffer.WriteU64(m_timestamp.GetNanoSeconds());
+    buffer.WriteU32(m_tones);
+    buffer.WriteU32(m_rxPorts);
+    buffer.WriteU32(m_txPorts);
+}
+
+void
+IrsCsiMetadataTag::Deserialize(TagBuffer buffer)
+{
+    m_revision = buffer.ReadU64();
+    m_timestamp = NanoSeconds(buffer.ReadU64());
+    m_tones = buffer.ReadU32();
+    m_rxPorts = buffer.ReadU32();
+    m_txPorts = buffer.ReadU32();
+}
+
+void
+IrsCsiMetadataTag::Print(std::ostream& os) const
+{
+    os << "IRS revision=" << m_revision << ", CSI time=" << m_timestamp;
+}
+
 } // namespace ns3

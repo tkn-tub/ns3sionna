@@ -5,7 +5,7 @@ stack in [ns-3](https://www.nsnam.org/) to [NVIDIA Sionna RT](https://nvlabs.git
 It supports SISO, single-user MIMO and IEEE 802.11ax downlink multi-user MIMO
 in indoor and outdoor scenes.
 
-[Quick start](#quick-start) · [Examples](#examples) · [Live tutorial](doc/tutorial.md) · [MIMO PHY reference](doc/mimo-phy.md)
+[Quick start](#quick-start) · [Examples](#examples) · [Live tutorial](doc/tutorial.md) · [MIMO PHY reference](doc/mimo-phy.md) · [RIS guide](doc/ris.md)
 
 ## Quick start
 
@@ -84,6 +84,13 @@ The [live tutorial](doc/tutorial.md) builds on this example and runs SISO,
 [DL MU experiment guide](examples/performance-sionna-mumimo-monolith.md)
 covers the scheduler, experiment options and the optional external
 apartment scene.
+
+### Simulate a reconfigurable intelligent surface
+
+The [RIS guide](doc/ris.md) covers panel geometry, phase profiles, wall
+paths, runtime control and CSI export. Start with the
+[static SISO comparison](examples/example-ris-simple.sh), then try the
+[moving 2×2 link with wall reflections and look-ahead](examples/example-ris-advanced.sh).
 
 ### Share a server across ns-3 processes
 

@@ -34,6 +34,38 @@ message UserChannelIdentity {
     AntennaArrayConfig rx_array = 6;
 }
 
+// Fixed, passive, one-sided panel. The local +X axis is its front normal.
+message PassiveIrsConfig {
+    double x_m = 1;
+    double y_m = 2;
+    double z_m = 3;
+    // Rotation Rz(azimuth) Ry(-elevation) Rx(roll), with angles in degrees.
+    double azimuth_deg = 4;
+    double elevation_deg = 5;
+    double roll_deg = 6;
+    uint32 rows = 7; // local +Z
+    uint32 columns = 8; // local +Y, varies fastest
+    double row_pitch_m = 9;
+    double column_pitch_m = 10;
+    repeated double phase_rad = 11 [packed = true]; // one phase per cell at the design carrier
+    double reflection_efficiency = 12; // reflected power fraction, [0,1]
+    // Flags 1, 2, 4 and 8 select direct, wall before, wall after, and walls on both sides.
+    // Absent means direct only.
+    optional uint32 path_mask = 13;
+    repeated Wall walls = 14;
+
+    message Wall {
+        double x_m = 1;
+        double y_m = 2;
+        double z_m = 3;
+        double azimuth_deg = 4; // normal in horizontal plane, measured from +X
+        double width_m = 5;
+        double height_m = 6;
+        double reflection_real = 7; // complex copolar field reflection at carrier
+        double reflection_imag = 8;
+    }
+}
+
 message SimInitMessage {
     string scene_fname = 1; // the scene to be loaded
     int32 seed = 2; // random seed
@@ -130,12 +162,15 @@ message SimInitMessage {
         uint64 mobility_stream = 5;
     }
     Randomness randomness = 14;
+    PassiveIrsConfig passive_irs = 15;
 }
 
 // sent my Sioanna to confirm reception of SimInitMessage or CloseRequest
 message SimAck {
     bool no_error = 1; // indicates whether the processing was successful or not
     string error_msg = 2; // the error message in case of an error
+    bool passive_irs_configured = 3; // confirms support for a requested panel
+    bool passive_irs_paths_configured = 4; // confirms support for explicit path selection
 }
 
 // send my NS3 to ask Sionna about current channel condition
@@ -200,10 +235,38 @@ message ChannelStateResponse {
 
         TxNodeInfo tx_node = 3;
         repeated RxNodeInfo rx_nodes = 4;
+        optional uint64 irs_profile_revision = 5; // absent if no IRS; zero is the initial profile
     }
 
     // future CSI
     repeated ChannelState csi = 1;
+}
+
+message IrsFocus {
+    message Point {
+        double x_m = 1;
+        double y_m = 2;
+        double z_m = 3;
+    }
+    uint32 tx_node = 1;
+    oneof target {
+        uint32 rx_node = 2;
+        Point point = 3;
+    }
+    double phase_offset_rad = 4;
+}
+
+// Apply a full phase profile or focus at the current ns-3 event.
+message IrsProfileUpdate {
+    uint64 revision = 1; // starts at 1 for the first update after SimInit
+    uint64 time_ns = 2;
+    repeated double phase_rad = 3 [packed = true]; // same row-major order as PassiveIrsConfig
+    IrsFocus focus = 4; // mutually exclusive with explicit phases
+}
+
+message IrsProfileUpdateAck {
+    uint64 revision = 1; // active revision after the operation
+    string error_msg = 2; // empty if the requested revision is active
 }
 
 // shutdown Sionna
@@ -217,5 +280,7 @@ message Wrapper {
         ChannelStateRequest channel_state_request = 3;
         ChannelStateResponse channel_state_response = 4;
         SimCloseRequest sim_close_request = 5;
+        IrsProfileUpdate irs_profile_update = 6;
+        IrsProfileUpdateAck irs_profile_update_ack = 7;
     }
 }

@@ -79,6 +79,18 @@ struct MultiUserChannelSnapshot
     Time csiTimestamp;
     MultiUserChannelDirection direction;
     std::vector<MultiUserChannel> users;
+    std::optional<uint64_t> irsProfileRevision{};
+};
+
+/** One channel sample, with metadata captured from the same cache entry. */
+struct SionnaChannelSample
+{
+    Time timestamp;
+    Time propagationDelay;
+    double widebandLossDb;
+    std::optional<uint64_t> irsProfileRevision;
+    std::vector<int> frequencies;
+    MimoChannelMatrix channel;
 };
 
 /**
@@ -135,6 +147,8 @@ class SionnaPropagationCache : public ns3::Object
         // dimension-safe small-scale fading
         MimoChannelMatrix GetPropagationChannelMatrix(Ptr<const MobilityModel> a,
                                                        Ptr<const MobilityModel> b) const;
+        SionnaChannelSample GetPropagationChannelSample(Ptr<const MobilityModel> a,
+                                                        Ptr<const MobilityModel> b) const;
 
         /**
          * Decode a CFR response. Missing antenna dimensions denote legacy 1x1.
@@ -268,6 +282,7 @@ class SionnaPropagationCache : public ns3::Object
             // optional
             std::vector<int> m_freq;
             MimoChannelMatrix m_cfr; // channel frequency response
+            std::optional<uint64_t> m_irsProfileRevision;
         };
 
         using PendingEntries = std::vector<std::pair<CacheKey, CacheEntry>>;
@@ -291,10 +306,14 @@ class SionnaPropagationCache : public ns3::Object
         const CacheEntry& GetPropagationData(Ptr<MobilityModel> a, Ptr<MobilityModel> b,
                                              CacheEntry& uncached) const;
 
+        MimoChannelMatrix GetDirectedChannel(const CacheEntry& entry,
+                                             Ptr<const MobilityModel> a,
+                                             Ptr<const MobilityModel> b) const;
         static bool Matches(const CacheEntry& entry, uint32_t tx, uint32_t rx, Time now);
         static uint64_t PayloadBytes(const CacheEntry& entry);
         static uint64_t CapacityBytes(const CacheEntry& entry);
         void PurgeExpired(Time now) const;
+        void ClearSnapshots() const;
         void UpdateStoragePeaks() const;
 
         std::optional<uint32_t> m_reciprocalAp;
@@ -303,6 +322,7 @@ class SionnaPropagationCache : public ns3::Object
         bool m_caching;
         typedef std::map<CacheKey, std::vector<CacheEntry>> Cache;
         mutable Cache m_cache;
+        mutable uint64_t m_irsChannelGeneration{0};
         mutable StorageStatistics m_storage;
         mutable Time m_nextExpiry{Time::Max()};
         mutable double m_cache_hits;

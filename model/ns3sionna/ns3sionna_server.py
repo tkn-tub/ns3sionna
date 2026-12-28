@@ -13,6 +13,7 @@ from random_streams import resolve_randomness, mobility_rng
 from common.message_debug import *
 
 from collections import deque
+from copy import deepcopy
 import warnings
 
 import mitsuba as mi
@@ -26,6 +27,7 @@ from mimo_data_contract import (ResourceLimits, lookahead_depth, array_ports,
                                 normalize_link_cfr, resolve_array_config,
                                 resolve_node_orientation,
                                 validate_multi_user_snapshot)
+from passive_irs import PassiveIrs, SPEED_OF_LIGHT, visible_cells
 
 from ns3sionna_utils import subcarrier_frequencies, compute_coherence_time, SECOND, MILLISECOND, coherence_from_velocities, \
     MAX_COHERENCE_TIME
@@ -242,6 +244,8 @@ class SionnaEnv:
         self.disp_r = 10
         # storing information about every node under simulation
         self.node_info = {}
+        self.passive_irs = None
+        self.last_irs_update = None
         # all node which are currently placed on the scene
         self.placed_radio_node_names = []
 
@@ -368,6 +372,16 @@ class SionnaEnv:
         self.tx_array_config = tx_array_config
         self.resource_limits.channel(self.fft_size, array_ports(rx_array_config),
                                      array_ports(tx_array_config))
+        self.passive_irs = None
+        self.last_irs_update = None
+        if sim_init_msg.HasField("passive_irs"):
+            if (self.mode not in (self.MODE_P2P, self.MODE_P2MP, self.MODE_P2MP_LAH)
+                    or self.time_evo_model != "position"):
+                return False, "Passive IRS requires position-based P2P, P2MP or lookahead"
+            for config in (tx_array_config, rx_array_config):
+                if config["pattern"] != "iso" or config["polarization"] != "V":
+                    return False, "Passive IRS requires copolarized isotropic iso/V arrays"
+            self.passive_irs = PassiveIrs(sim_init_msg.passive_irs)
         if self.mode == SionnaEnv.MODE_P2MP_LAH:
             lookahead_depth(self.sub_mode, len(sim_init_msg.nodes) - 1)
 
@@ -410,6 +424,75 @@ class SionnaEnv:
         self.sim_time = 0
 
         return True, "OK"
+
+    def _apply_irs_focus(self, focus, time_ns):
+        target_kind = focus.WhichOneof("target")
+        if focus.tx_node not in self.node_info:
+            raise ValueError("Unknown passive IRS focus transmitter")
+        if target_kind == "rx_node":
+            if focus.rx_node not in self.node_info:
+                raise ValueError("Unknown passive IRS focus receiver")
+        elif target_kind != "point":
+            raise ValueError("Passive IRS focus requires a receiver node or target point")
+
+        # A rejected focus must preserve the committed poses, histories and RNG.
+        committed = self.node_info
+        rng_state = np.random.get_state()
+        self.node_info = deepcopy(committed)
+        try:
+            node_ids = sorted(self.node_info)
+            if self.absolute_time_mobility:
+                self._update_nodes_to_time(time_ns, node_ids)
+            else:
+                for node_id in node_ids:
+                    last_update = self.node_info[node_id].last_update
+                    if last_update < time_ns:
+                        self._walk(node_id, time_ns - last_update, start_time=last_update)
+            tx = self.node_info[focus.tx_node].pos
+            if target_kind == "rx_node":
+                target = self.node_info[focus.rx_node].pos
+            else:
+                target = [focus.point.x_m, focus.point.y_m, focus.point.z_m]
+            phases = self.passive_irs.focus_phases(tx, target, self.fc, focus.phase_offset_rad)
+            self.passive_irs.set_phase_profile(phases)
+        except Exception:
+            self.node_info = committed
+            np.random.set_state(rng_state)
+            raise
+        self.sim_time = time_ns
+
+    def update_irs_profile(self, request, reply):
+        """Apply explicit phases or focus using poses at the ns-3 event time."""
+        ack = reply.irs_profile_update_ack
+        previous = self.last_irs_update
+        ack.revision = previous.revision if previous is not None else 0
+        if previous is not None and request == previous:
+            return  # Idempotent retry of the currently active revision.
+        try:
+            if self.passive_irs is None:
+                raise ValueError("No passive IRS is configured")
+            if request.revision != ack.revision + 1:
+                raise ValueError("Passive IRS update must use the next revision")
+            if (request.time_ns < self.sim_time
+                    or (previous is not None and request.time_ns < previous.time_ns)):
+                raise ValueError("Passive IRS update predates the committed simulation time or profile")
+            if request.HasField("focus"):
+                if request.phase_rad:
+                    raise ValueError("Passive IRS update must use focus or explicit phases")
+                self._apply_irs_focus(request.focus, request.time_ns)
+            else:
+                self.passive_irs.set_phase_profile(request.phase_rad)
+        except ValueError as error:
+            ack.error_msg = str(error)
+        else:
+            self.last_irs_update = message_pb2.IrsProfileUpdate()
+            self.last_irs_update.CopyFrom(request)
+            ack.revision = request.revision
+
+    def restore_irs_profile(self, payload, phases):
+        """Restore accepted phases directly; a focus stays fixed at its original time."""
+        self.passive_irs.set_phase_profile(phases)
+        self.last_irs_update = message_pb2.IrsProfileUpdate.FromString(payload)
 
 
     @staticmethod
@@ -490,6 +573,9 @@ class SionnaEnv:
             array_ports(self.tx_array_config), receivers, depth, identity_bytes, self.est_csi)
 
     def compute_cfr(self, csi_req, reply_wrapper):
+
+        if self.last_irs_update is not None and csi_req.time < self.last_irs_update.time_ns:
+            raise ValueError("Channel request predates the active passive IRS profile")
 
         tx_node_id = csi_req.tx_node
         rx_node_id = csi_req.rx_node
@@ -699,6 +785,7 @@ class SionnaEnv:
             lah_positions = {node_id: state[0] for node_id, state in lah_states[lah_time_idx].items()}
             lah_velocities = {node_id: state[1] for node_id, state in lah_states[lah_time_idx].items()}
             csi = chan_response.csi.add()
+            self._set_irs_revision(csi)
 
             csi.start_time = lah_time
             # tx node is fixed
@@ -715,8 +802,8 @@ class SionnaEnv:
                 rx_id = lah_time_idx * len(rx_nodes) + curr_rx_id
 
                 h = extract_link_cfr(h_raw, rx_id)
-                lnk_delay, lnk_loss, h_normalized = self._extract_link_channel(
-                    tau[rx_id], h, tx_pos, lah_positions[curr_rx_node])
+                lnk_delay, lnk_loss, h_normalized = self._compose_link_channel(
+                    tau[rx_id], h, tx_node_id, tx_pos, curr_rx_node, lah_positions[curr_rx_node])
 
                 if self.CHECKS_ENABLED:
                     power_normalized = np.mean(np.abs(h_normalized) ** 2)
@@ -824,6 +911,7 @@ class SionnaEnv:
         # Create ZMQ response
         chan_response = reply_wrapper.channel_state_response
         csi = chan_response.csi.add()
+        self._set_irs_revision(csi)
 
         csi.start_time = self.sim_time
         # tx node info
@@ -1026,6 +1114,26 @@ class SionnaEnv:
                       f"tx_pos={tx_pos}, rx_pos={rx_pos}", UserWarning)
         return delay, 300.0, normalized
 
+    def _set_irs_revision(self, snapshot):
+        if self.passive_irs is not None:
+            snapshot.irs_profile_revision = 0 if self.last_irs_update is None else self.last_irs_update.revision
+
+    def _irs_port_positions(self, array, node_id, position):
+        orientation = mi.Point3f(self.node_orientations[node_id])
+        offsets = array.rotate(SPEED_OF_LIGHT / self.fc, orientation).numpy().T
+        return np.asarray(position, dtype=np.float64) + offsets
+
+    def _compose_link_channel(self, delays, h, tx_id, tx_pos, rx_id, rx_pos):
+        if self.passive_irs is not None:
+            def unobstructed(endpoint, centers):
+                return visible_cells(self.scene.mi_scene, endpoint, centers)
+
+            tx_ports = self._irs_port_positions(self.scene.tx_array, tx_id, tx_pos)
+            rx_ports = self._irs_port_positions(self.scene.rx_array, rx_id, rx_pos)
+            delays, h = self.passive_irs.combine_channel(
+                h, delays, self.frequencies, self.fc, tx_ports, rx_ports, unobstructed)
+        return self._extract_link_channel(delays, h, tx_pos, rx_pos)
+
 
     def _compute_cfr_via_position(self, req_sim_time, tx_node, rx_node, req_mode):
         '''
@@ -1078,13 +1186,11 @@ class SionnaEnv:
 
         # shape: [num_rx, num_rx_ant, num_tx, num_tx_ant, num_ofdm_symbols, num_subcarriers]
         h_raw = paths.cfr(frequencies=self.frequencies,
-                  sampling_frequency=1.0,  # not used
-                  num_time_steps=1,
-                  normalize_delays=True,
-                  # If set to True, path delays are normalized such that the first path between any pair of
-                  # antennas of a transmitter and receiver arrives at tau=0
-                  normalize=False,  # Normalize energy
-                  out_type="numpy")
+                          sampling_frequency=1.0,
+                          num_time_steps=1,
+                          normalize_delays=True,
+                          normalize=False,
+                          out_type="numpy")
 
         lnk_delay_arr = []
         lnk_loss_arr = []
@@ -1092,8 +1198,10 @@ class SionnaEnv:
 
         for rx_id, curr_rx_node in enumerate(rx_nodes):
             h = extract_link_cfr(h_raw, rx_id)
-            lnk_delay, lnk_loss, h_normalized = self._extract_link_channel(
-                tau[rx_id], h, self.node_info[tx_node].pos, self.node_info[curr_rx_node].pos)
+            tx_pos = self.node_info[tx_node].pos
+            rx_pos = self.node_info[curr_rx_node].pos
+            lnk_delay, lnk_loss, h_normalized = self._compose_link_channel(
+                tau[rx_id], h, tx_node, tx_pos, curr_rx_node, rx_pos)
 
             if self.CHECKS_ENABLED:
                 power_normalized = np.mean(np.abs(h_normalized) ** 2)
@@ -1173,16 +1281,16 @@ class SionnaEnv:
                                                                   history_limit=self.mobility_history_limit)
 
 
-    def run(self):
+    def run(self, bind="tcp://*:5555"):
         '''
         Handles communication with the ns3 simulator using ZMQ socket
         '''
 
         context = zmq.Context()
         socket = zmq.Socket(context, zmq.REP)
-        socket.bind("tcp://*:5555")
+        socket.bind(bind)
 
-        print("Sionna server socket ready ...")
+        print(f"Sionna server socket ready at {socket.getsockopt_string(zmq.LAST_ENDPOINT)}")
 
         last_call_times = deque(maxlen=10)
         total_num_csi_samples = 0
@@ -1208,6 +1316,10 @@ class SionnaEnv:
                     successful, error_msg = False, str(error)
                 resp_msg.sim_ack.no_error = successful
                 resp_msg.sim_ack.error_msg = error_msg
+                if successful and ns3_msg.sim_init_msg.HasField("passive_irs"):
+                    resp_msg.sim_ack.passive_irs_configured = True
+                    resp_msg.sim_ack.passive_irs_paths_configured = (
+                        ns3_msg.sim_init_msg.passive_irs.HasField("path_mask"))
                 resp_msg.sim_ack.SetInParent()
 
                 if successful:
@@ -1241,6 +1353,9 @@ class SionnaEnv:
                     if self.uses_gpu:
                         GPUtil.showUtilization()
 
+            elif ns3_msg.HasField("irs_profile_update"):
+                self.update_irs_profile(ns3_msg.irs_profile_update, resp_msg)
+
             elif ns3_msg.HasField("sim_close_request"):
                 do_terminate = True
                 resp_msg.sim_ack.SetInParent()
@@ -1261,6 +1376,7 @@ class SionnaEnv:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
+    parser.add_argument("--bind", default="tcp://*:5555", help="ZeroMQ server bind endpoint")
     parser.add_argument("--model_folder", type=str, default='models/', help="The folder containing the XML files of the scenes")
     parser.add_argument("--single_run", help="Whether not to terminate after single run", action='store_true')
     parser.add_argument("--default_mode", type=int, default=SionnaEnv.MODE_P2MP, help="Which mode to use if not set by ns3")
@@ -1299,7 +1415,7 @@ if __name__ == '__main__':
                         rt_mode=args.rt_mode,
                         resource_limits=ResourceLimits(**{
                             name: getattr(args, name) for name in vars(ResourceLimits())}))
-        env.run()
+        env.run(args.bind)
 
         if args.single_run:
             break

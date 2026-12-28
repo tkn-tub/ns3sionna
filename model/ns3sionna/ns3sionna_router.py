@@ -99,7 +99,12 @@ class SessionRouter:
                 except Exception:
                     logging.exception("Dashboard open hook failed (non-fatal)")
             self.event("open", session, scene=init.scene_fname)
-            return ack(True)
+            reply = ack(True)
+            if init.HasField("passive_irs"):
+                reply.sim_ack.passive_irs_configured = True
+                reply.sim_ack.passive_irs_paths_configured = (
+                    init.passive_irs.HasField("path_mask"))
+            return reply
         except Exception as error:
             logging.exception("Session initialization failed")
             self.release(env)
@@ -148,7 +153,7 @@ class SessionRouter:
         operation = request.WhichOneof("msg")
         if operation == "sim_init_msg":
             return self.initialize(peer, request.sim_init_msg)
-        if operation not in {"channel_state_request", "sim_close_request"}:
+        if operation not in {"channel_state_request", "sim_close_request", "irs_profile_update"}:
             return ack(False, "Unsupported message")
 
         session = self.sessions.get(peer)
@@ -157,6 +162,16 @@ class SessionRouter:
         if operation == "sim_close_request":
             self.close(peer, "close")
             return ack(True)
+        if operation == "irs_profile_update":
+            try:
+                reply = message_pb2.Wrapper()
+                session.env.update_irs_profile(request.irs_profile_update, reply)
+                session.last_active = self.clock()
+                return reply
+            except Exception as error:
+                logging.exception("Session IRS profile update failed")
+                self.close(peer, "failed")
+                return ack(False, str(error))
         return self.channel(peer, session, request.channel_state_request)
 
     def serve(self, socket):

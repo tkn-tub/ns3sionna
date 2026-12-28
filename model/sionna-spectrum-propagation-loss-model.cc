@@ -854,19 +854,24 @@ SionnaSpectrumPropagationLossModel::DoCalcRxPowerSpectralDensity(Ptr<const Spect
     NS_ABORT_MSG_IF(!transmissionReceiver && !muReceiver && !m_fixedChannelEnabled && !m_propagationCache,
                     "Physical propagation for this link requires a cache or fixed CFR");
 
+    std::optional<SionnaChannelSample> liveSample;
+    if (!transmissionReceiver && !muReceiver && !m_fixedChannelEnabled)
+    {
+        liveSample.emplace(m_propagationCache->GetPropagationChannelSample(a, b));
+    }
     // SpectrumChannel has already applied the scalar wideband path loss.
     const double wbLoss =
         transmissionReceiver ? transmissionReceiver->widebandLossDb
                              : (muReceiver ? muReceiver->widebandLossDb
                    : (m_fixedChannelEnabled
                           ? m_fixedPathLossDb
-                          : m_propagationCache->GetPropagationLoss(a, b)));
+                          : liveSample->widebandLossDb));
     MimoChannelMatrix channel =
         transmissionReceiver ? transmissionReceiver->channel
                              : (muReceiver ? muReceiver->channel
                    : (m_fixedChannelEnabled
                           ? m_fixedChannel
-                          : m_propagationCache->GetPropagationChannelMatrix(a, b)));
+                          : std::move(liveSample->channel)));
     const uint32_t psdSubcarriers = params->psd->GetValuesN() - 1;
     std::optional<MimoPrecodingMatrix> sampledPrecoder;
     const MimoPrecodingMatrix* suPrecoder = FindPrecodingMatrix(aId);
@@ -1361,22 +1366,35 @@ SionnaSpectrumPropagationLossModel::DoCalcRxPowerSpectralDensity(Ptr<const Spect
         NS_ABORT_MSG_IF(!psdu,
                         "Wi-Fi PPDU has no PSDU addressed to this receiver");
 
+        CFRTag tag;
+        tag.SetComplexes(std::move(tagCoefficients));
+        tag.SetPathloss(wbLoss);
+        const auto revision = transmissionReceiver ? transmission->second.irsProfileRevision
+                              : muReceiver         ? dlMuSnapshot->irsProfileRevision
+                              : liveSample         ? liveSample->irsProfileRevision
+                                                   : std::nullopt;
+        IrsCsiMetadataTag metadata;
+        if (revision)
+        {
+            const auto time = transmissionReceiver ? transmissionReceiver->csiTimestamp
+                            : muReceiver           ? muReceiver->csiTimestamp
+                                                   : liveSample->timestamp;
+            metadata.SetSample(*revision, time, channel.GetNumSubcarriers(),
+                               channel.GetNumRxAntennas(), channel.GetNumTxAntennas());
+        }
         // for each payload
-        for (size_t payload_idx = 0; payload_idx < psdu->GetNMpdus(); payload_idx++) {
-            Ptr<const Packet> p = psdu->GetPayload(payload_idx);
-
-            CFRTag tag;
-            if (p->PeekPacketTag(tag))
+        for (size_t payload_idx = 0; payload_idx < psdu->GetNMpdus(); payload_idx++)
+        {
+            // Replace metadata on forwarded payloads as well as newly tagged ones.
+            auto packet = ConstCast<Packet>(psdu->GetPayload(payload_idx));
+            packet->ReplacePacketTag(tag);
+            if (revision)
             {
-                //std::cout << "tag already exists; replace H" << std::endl;
-                tag.SetComplexes(tagCoefficients);
-                tag.SetPathloss(wbLoss);
-            } else
+                packet->ReplacePacketTag(metadata);
+            }
+            else
             {
-                //std::cout << "add new tag with H" << std::endl;
-                tag.SetComplexes(tagCoefficients);
-                tag.SetPathloss(wbLoss);
-                p->AddPacketTag(tag);
+                packet->RemovePacketTag(metadata);
             }
         }
     } else
