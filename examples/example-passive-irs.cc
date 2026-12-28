@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <vector>
 
 using namespace ns3;
@@ -37,6 +38,7 @@ main(int argc, char* argv[])
     double secondPhase = 0;
     double focusOffset = 0;
     std::string focusTarget;
+    std::string irsWallPaths;
     std::string serverUrl = "tcp://127.0.0.1:5555";
     std::string cfrCsv;
 
@@ -46,6 +48,8 @@ main(int argc, char* argv[])
     cmd.AddValue("inBandDelayMs", "IRS controller processing delay in ms (-1 selects out-of-band)",
                  inBandDelayMs);
     cmd.AddValue("dropControl", "Address the command to an absent Wi-Fi device", dropControl);
+    cmd.AddValue("irsWallPaths", "Use the wall scene with direct, before, after, both or full IRS paths",
+                 irsWallPaths);
     cmd.AddValue("movingRx", "Move the lookahead receiver along +X at 10 m/s", movingRx);
     cmd.AddValue("mimo", "Use two copolarized ports at TX and RX", mimo);
     cmd.AddValue("x", "Panel center x in meters", x);
@@ -71,6 +75,23 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(!focusTarget.empty() && (!switchProfile || (focusTarget != "node" && focusTarget != "point")),
                     "Focus requires the lookahead switch example and target node or point");
 
+    const bool wallScene = !irsWallPaths.empty();
+    const std::map<std::string, uint32_t> wallMasks{
+        {"direct", SionnaHelper::IRS_DIRECT},
+        {"before", SionnaHelper::IRS_WALL_BEFORE},
+        {"after", SionnaHelper::IRS_WALL_AFTER},
+        {"both", SionnaHelper::IRS_WALL_BEFORE | SionnaHelper::IRS_WALL_AFTER},
+        {"full", SionnaHelper::IRS_DIRECT | SionnaHelper::IRS_WALL_BEFORE | SionnaHelper::IRS_WALL_AFTER},
+    };
+    NS_ABORT_MSG_IF(wallScene && (!wallMasks.count(irsWallPaths) || !irs || inBand),
+                    "The wall fixture requires a valid IRS path selection");
+    if (wallScene)
+    {
+        x = 0;
+        y = 0;
+        z = 1.5;
+    }
+
     NodeContainer nodes;
     nodes.Create(inBand ? 3 : 2);
     MobilityHelper mobility;
@@ -88,8 +109,8 @@ main(int argc, char* argv[])
     mobility.Install(nodes.Get(1));
     auto tx = nodes.Get(0)->GetObject<MobilityModel>();
     auto rx = nodes.Get(1)->GetObject<MobilityModel>();
-    tx->SetPosition(Vector(1.0, 1.5, 1.0));
-    rx->SetPosition(Vector(2.0, 2.5, 1.0));
+    tx->SetPosition(wallScene ? Vector(2, -1, 1.5) : Vector(1, 1.5, 1));
+    rx->SetPosition(wallScene ? Vector(3, 0.5, 1.5) : Vector(2, 2.5, 1));
 
     if (inBand)
     {
@@ -99,7 +120,7 @@ main(int argc, char* argv[])
         nodes.Get(2)->GetObject<MobilityModel>()->SetPosition(Vector(x + 0.35, y, z));
     }
 
-    SionnaHelper helper("simple_room/simple_room.xml", serverUrl);
+    SionnaHelper helper(wallScene ? "irs_wall/scene.xml" : "simple_room/simple_room.xml", serverUrl);
     helper.SetMode(switchProfile ? SionnaHelper::MODE_P2MP_LAH : SionnaHelper::MODE_P2P);
     const int lookaheadLinks = inBand ? 6 : 3;
     helper.SetSubMode(switchProfile ? lookaheadLinks : SionnaHelper::SUB_MODE_IGNORED);
@@ -112,6 +133,17 @@ main(int argc, char* argv[])
     {
         helper.ConfigurePassiveIrs(Vector(x, y, z), azimuth, elevation, roll,
                                    1, 2, 0.025, 0.025, {0, secondPhase}, 0.8);
+    }
+
+    if (wallScene)
+    {
+        std::vector<SionnaHelper::PassiveIrsWall> walls;
+        const auto mask = wallMasks.at(irsWallPaths);
+        if (mask != SionnaHelper::IRS_DIRECT)
+        {
+            walls.push_back({Vector(2.25, 2, 1.5), -90, 4, 3, {0.45, -0.3}});
+        }
+        helper.ConfigurePassiveIrsPropagation(mask, walls);
     }
 
     auto cache = CreateObject<SionnaPropagationCache>();

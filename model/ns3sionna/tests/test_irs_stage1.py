@@ -178,6 +178,79 @@ class IrsStage1Test(unittest.TestCase):
                 exported = (export["real"] + 1j * export["imag"]).reshape(-1, 4)
                 np.testing.assert_allclose(exported, raw / np.sqrt(power), rtol=2e-6, atol=2e-7)
 
+    def test_native_irs_wall_before_matches_analytic_channel(self):
+        channels, _, _ = self.run_native_client(0.7, "--irsWallPaths=before")
+        self.assert_wall_channel(channels["after"], ("before",))
+
+    def test_native_irs_wall_after_matches_analytic_channel(self):
+        channels, _, _ = self.run_native_client(0.7, "--irsWallPaths=after")
+        self.assert_wall_channel(channels["after"], ("after",))
+
+    def test_native_irs_wall_families_follow_moving_mimo_receiver_through_lookahead(self):
+        channels, stdout, server_log = self.run_native_client(
+            0.7, "--irsWallPaths=full", "--switchProfile=1", "--movingRx=1", "--mimo=1",
+            samples=("before", "20ms", "30ms"))
+        self.assertIn("switch_time_ns=10000000 snapshots_before=2 refreshed_snapshots=3", stdout)
+        self.assertEqual(server_log.count("with LAH=3"), 2, server_log)
+        for label, time_ns, revision in (("before", 10_000_000, 0), ("after", 10_000_000, 1),
+                                         ("20ms", 20_000_000, 1), ("30ms", 30_000_000, 1)):
+            with self.subTest(sample=label):
+                self.assert_wall_channel(channels[label], ("direct", "before", "after"),
+                                         time_ns, revision, ports=2)
+
+    def assert_wall_channel(self, export, families, time_ns=0, revision=0, ports=1):
+        # Independent unfolded-plane reference. For this y=2 wall the x
+        # component of the IRS arrival/departure vector is unchanged by unfolding.
+        tx = np.array([2.0, -1.0, 1.5])
+        rx = np.array([3.0 + 10 * time_ns / 1e9, 0.5, 1.5])
+        spacing = LIGHT_SPEED_M_S / (2 * CARRIER_HZ)
+        port_offsets = (np.arange(ports) - (ports - 1) / 2) * spacing
+        tx_ports = tx + np.outer(port_offsets, [0, 1, 0])
+        rx_ports = rx + np.outer(port_offsets, [-1, 0, 0])
+        cells = np.array([[0, -CELL_PITCH_M / 2, 1.5], [0, CELL_PITCH_M / 2, 1.5]])
+        wall = complex(0.45, -0.3)
+        gamma_cell = np.sqrt(0.8) * np.exp(1j * np.array([0, 0.7 + revision * np.pi]))
+
+        def mirror(port):
+            return np.array([port[0], 4 - port[1], port[2]])
+
+        def pair_paths(tx_port, rx_port):
+            for family in families:
+                lit = mirror(tx_port) if family == "before" else tx_port
+                observed = mirror(rx_port) if family == "after" else rx_port
+                d_tx = np.linalg.norm(lit - cells, axis=1)
+                d_rx = np.linalg.norm(observed - cells, axis=1)
+                amplitude = (CELL_PITCH_M**2 / (4 * np.pi)
+                             * np.sqrt(lit[0] * observed[0]) / (d_tx * d_rx)**1.5)
+                yield (d_tx + d_rx) / LIGHT_SPEED_M_S, amplitude * gamma_cell * (
+                    1 if family == "direct" else wall)
+
+        pairs = [list(pair_paths(t, r)) for r in rx_ports for t in tx_ports]
+        first = min(delays.min() for pair in pairs for delays, _ in pair)
+        offsets = np.arange(-384, 384) * 78125
+        raw = np.column_stack([
+            sum(np.exp(-2j * np.pi * (CARRIER_HZ + offsets[:, None]) * (delays - first))
+                @ amplitude for delays, amplitude in pair)
+            for pair in pairs
+        ])
+        power = np.mean(np.abs(raw)**2)
+        np.testing.assert_array_equal(export["offset_hz"], np.repeat(offsets, ports**2))
+        np.testing.assert_array_equal(export["rx_port"], np.tile(np.repeat(np.arange(ports), ports), offsets.size))
+        np.testing.assert_array_equal(export["tx_port"], np.tile(np.arange(ports), offsets.size * ports))
+        np.testing.assert_array_equal(export["csi_time_ns"], time_ns)
+        np.testing.assert_array_equal(export["irs_revision"], revision)
+        first_ns = first * 1e9
+        loss_db = -10 * np.log10(power)
+        expected_cfr = raw / np.sqrt(power)
+        np.testing.assert_array_equal(export["delay_ns"], round(first_ns))
+        np.testing.assert_allclose(export["wb_loss_db"], loss_db, rtol=0, atol=3e-6)
+        cfr = (export["real"] + 1j * export["imag"]).reshape(-1, ports**2)
+        np.testing.assert_allclose(cfr, expected_cfr, rtol=3e-6, atol=3e-7)
+        print(f"IRS wall paths={','.join(families)} time_ns={time_ns} revision={revision} "
+              f"delay_ns={int(export['delay_ns'][0])} reference_delay_ns={first_ns:.6f} "
+              f"loss_db={export['wb_loss_db'][0]:.10f} reference_loss_db={loss_db:.10f} "
+              f"max_normalized_cfr_error={np.max(np.abs(cfr - expected_cfr)):.3g}", flush=True)
+
     def test_native_in_band_update_applies_at_reception_plus_delay(self):
         delay_ns = 12_000_000
         channels, stdout, server_log = self.run_native_client(

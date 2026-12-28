@@ -1318,6 +1318,8 @@ class SionnaEnv:
                 resp_msg.sim_ack.error_msg = error_msg
                 if successful and ns3_msg.sim_init_msg.HasField("passive_irs"):
                     resp_msg.sim_ack.passive_irs_configured = True
+                    resp_msg.sim_ack.passive_irs_paths_configured = (
+                        ns3_msg.sim_init_msg.passive_irs.HasField("path_mask"))
                 resp_msg.sim_ack.SetInParent()
 
                 if successful:

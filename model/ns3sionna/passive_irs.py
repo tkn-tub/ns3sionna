@@ -2,11 +2,16 @@
 
 import numpy as np
 
+from irs_wall import SpecularIrsWall
+
 
 SPEED_OF_LIGHT = 299792458.0
 MAX_CELLS = 4096
 RAY_ENDPOINT_MARGIN_M = 1e-5
 CELL_BLOCK_SIZE = 64
+IRS_DIRECT = 1
+IRS_WALL_BEFORE = 2
+IRS_WALL_AFTER = 4
 
 
 class PassiveIrs:
@@ -42,6 +47,12 @@ class PassiveIrs:
             raise ValueError("Passive IRS aperture geometry exceeds the numerical range")
         self.field_efficiency = np.sqrt(config.reflection_efficiency)
         self.set_phase_profile(phases)
+        self.path_mask = config.path_mask if config.HasField("path_mask") else IRS_DIRECT
+        wall_paths = IRS_WALL_BEFORE | IRS_WALL_AFTER
+        if (not self.path_mask or self.path_mask & ~(IRS_DIRECT | wall_paths)
+                or bool(self.path_mask & wall_paths) != bool(config.walls) or len(config.walls) > 32):
+            raise ValueError("Invalid passive IRS path selection or wall list")
+        self.walls = [SpecularIrsWall(wall) for wall in config.walls]
 
     def set_phase_profile(self, phases):
         if len(phases) != len(self.centers):
@@ -68,11 +79,15 @@ class PassiveIrs:
 
     def paths(self, tx, rx, unobstructed):
         """Return carrier-independent cell coefficients and absolute delays."""
-        tx_factors, tx_delays = self._port_legs([tx], unobstructed)
-        rx_factors, rx_delays = self._port_legs([rx], unobstructed)
-        coefficients = self.cell_area / (4 * np.pi) * self.reflection * tx_factors[0] * rx_factors[0]
-        valid = coefficients != 0
-        return coefficients[valid], (tx_delays[0, valid] + rx_delays[0, valid])
+        coefficients, delays = [], []
+        for tx_leg, rx_leg in self._path_legs([tx], [rx], unobstructed):
+            tx_factors, tx_delays = tx_leg
+            rx_factors, rx_delays = rx_leg
+            field = self.cell_area / (4 * np.pi) * self.reflection * tx_factors[0] * rx_factors[0]
+            valid = field != 0
+            coefficients.append(field[valid])
+            delays.append(tx_delays[0, valid] + rx_delays[0, valid])
+        return np.concatenate(coefficients), np.concatenate(delays)
 
     def _port_legs(self, ports, unobstructed):
         """Calculate one field factor and travel time per port and cell."""
@@ -91,12 +106,34 @@ class PassiveIrs:
             delays[port_index, valid] = distances[valid] / SPEED_OF_LIGHT
         return factors, delays
 
+    def _wall_legs(self, ports, wall, unobstructed):
+        factors = np.zeros((len(ports), len(self.centers)), dtype=np.complex128)
+        delays = np.full(factors.shape, np.inf)
+        for port_index, position in enumerate(ports):
+            indices, lengths, cosines = wall.trace(
+                position, self.centers, self.normal, unobstructed, RAY_ENDPOINT_MARGIN_M)
+            if self.field_efficiency != 0:
+                factors[port_index, indices] = wall.reflection * np.sqrt(cosines) / lengths
+                delays[port_index, indices] = lengths / SPEED_OF_LIGHT
+        return factors, delays
+
+    def _path_legs(self, tx_ports, rx_ports, unobstructed):
+        tx_direct = self._port_legs(tx_ports, unobstructed)
+        rx_direct = self._port_legs(rx_ports, unobstructed)
+        if self.path_mask & IRS_DIRECT:
+            yield tx_direct, rx_direct
+        if self.path_mask & IRS_WALL_BEFORE:
+            for wall in self.walls:
+                yield self._wall_legs(tx_ports, wall, unobstructed), rx_direct
+        if self.path_mask & IRS_WALL_AFTER:
+            for wall in self.walls:
+                yield tx_direct, self._wall_legs(rx_ports, wall, unobstructed)
+
     def combine_channel(self, h_rt, rt_delays, offsets_hz, carrier_hz, tx_ports, rx_ports, unobstructed):
         """Add spherical-wave cell contributions to an [RX, TX, tone] CFR."""
         rt_delays = valid_path_delays(rt_delays)
-        tx_factors, tx_delays = self._port_legs(tx_ports, unobstructed)
-        rx_factors, rx_delays = self._port_legs(rx_ports, unobstructed)
-        surface_first = np.min(tx_delays.min(axis=0) + rx_delays.min(axis=0))
+        legs = list(self._path_legs(tx_ports, rx_ports, unobstructed))
+        surface_first = min(np.min(tx[1].min(axis=0) + rx[1].min(axis=0)) for tx, rx in legs)
         if not np.isfinite(surface_first):
             return rt_delays, h_rt
 
@@ -108,12 +145,13 @@ class PassiveIrs:
         if rt_first > first:
             h *= np.exp(-2j * np.pi * frequencies * (rt_first - first))
         cell_response = self.cell_area / (4 * np.pi) * self.reflection
-        for rx_index, rx_factor in enumerate(rx_factors):
-            for tx_index, tx_factor in enumerate(tx_factors):
-                coefficients = cell_response * rx_factor * tx_factor
-                valid = coefficients != 0
-                delays = rx_delays[rx_index, valid] + tx_delays[tx_index, valid]
-                add_cell_cfr(h[rx_index, tx_index], frequencies, coefficients[valid], delays - first)
+        for (tx_factors, tx_delays), (rx_factors, rx_delays) in legs:
+            for rx_index, rx_factor in enumerate(rx_factors):
+                for tx_index, tx_factor in enumerate(tx_factors):
+                    coefficients = cell_response * rx_factor * tx_factor
+                    valid = coefficients != 0
+                    delays = rx_delays[rx_index, valid] + tx_delays[tx_index, valid]
+                    add_cell_cfr(h[rx_index, tx_index], frequencies, coefficients[valid], delays - first)
         return np.array([first]), h
 
 
@@ -123,11 +161,15 @@ def visible_cells(scene, endpoint, centers):
 
     delta = centers - endpoint
     distances = np.linalg.norm(delta, axis=1)
-    directions = delta / distances[:, None]
-    origins = endpoint + RAY_ENDPOINT_MARGIN_M * directions
-    ray = mi.Ray3f(mi.Point3f(*origins.T), mi.Vector3f(*directions.T))
-    ray.maxt = mi.Float(distances - 2 * RAY_ENDPOINT_MARGIN_M)
-    return ~np.asarray(scene.ray_test(ray), dtype=bool).reshape(-1)
+    valid = distances > 2 * RAY_ENDPOINT_MARGIN_M
+    clear = np.zeros(len(distances), dtype=bool)
+    if np.any(valid):
+        directions = delta[valid] / distances[valid, None]
+        origins = np.broadcast_to(endpoint, centers.shape)[valid] + RAY_ENDPOINT_MARGIN_M * directions
+        ray = mi.Ray3f(mi.Point3f(*origins.T), mi.Vector3f(*directions.T))
+        ray.maxt = mi.Float(distances[valid] - 2 * RAY_ENDPOINT_MARGIN_M)
+        clear[valid] = ~np.asarray(scene.ray_test(ray), dtype=bool).reshape(-1)
+    return clear
 
 
 def valid_path_delays(delays):

@@ -352,6 +352,43 @@ SionnaHelper::ConfigurePassiveIrs(const Vector& center,
 }
 
 void
+SionnaHelper::ConfigurePassiveIrsPropagation(uint32_t paths,
+                                            const std::vector<PassiveIrsWall>& walls)
+{
+    constexpr auto wallPaths = IRS_WALL_BEFORE | IRS_WALL_AFTER;
+    if (!m_passiveIrs || paths == 0 || (paths & ~(IRS_DIRECT | wallPaths)) != 0 ||
+        bool(paths & wallPaths) != !walls.empty() || walls.size() > 32)
+    {
+        throw std::invalid_argument("Invalid passive IRS path selection or wall list");
+    }
+
+    auto panel = *m_passiveIrs;
+    panel.set_path_mask(paths);
+    panel.clear_walls();
+    for (const auto& wall : walls)
+    {
+        const auto center = wall.centerMeters;
+        if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) ||
+            !std::isfinite(wall.azimuthDegrees) || !std::isfinite(wall.widthMeters) ||
+            !std::isfinite(wall.heightMeters) || wall.widthMeters <= 0 || wall.heightMeters <= 0 ||
+            !std::isfinite(std::abs(wall.reflection)) || std::abs(wall.reflection) > 1)
+        {
+            throw std::invalid_argument("Invalid passive IRS wall geometry or reflection coefficient");
+        }
+        auto* entry = panel.add_walls();
+        entry->set_x_m(center.x);
+        entry->set_y_m(center.y);
+        entry->set_z_m(center.z);
+        entry->set_azimuth_deg(wall.azimuthDegrees);
+        entry->set_width_m(wall.widthMeters);
+        entry->set_height_m(wall.heightMeters);
+        entry->set_reflection_real(wall.reflection.real());
+        entry->set_reflection_imag(wall.reflection.imag());
+    }
+    m_passiveIrs = std::move(panel);
+}
+
+void
 SionnaHelper::UpdatePassiveIrsProfile(const std::vector<double>& phasesRadians)
 {
     if (phasesRadians.size() != m_activeIrsCells)
@@ -693,6 +730,9 @@ SionnaHelper::Start()
         if (reply_wrapper.sim_ack().no_error()) {
             NS_ABORT_MSG_IF(m_passiveIrs && !reply_wrapper.sim_ack().passive_irs_configured(),
                             "Sionna server did not confirm the requested passive IRS");
+            NS_ABORT_MSG_IF(m_passiveIrs && m_passiveIrs->has_path_mask() &&
+                                !reply_wrapper.sim_ack().passive_irs_paths_configured(),
+                            "Sionna server did not confirm the requested IRS path selection");
             if (m_passiveIrs)
             {
                 m_activeIrsCells = m_passiveIrs->phase_rad_size();

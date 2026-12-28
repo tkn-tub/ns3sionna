@@ -28,6 +28,7 @@
 #include "ns3/nstime.h"
 #include "ns3/ptr.h"
 #include "ns3/vector.h"
+#include <complex>
 #include <deque>
 #include <map>
 #include <optional>
@@ -131,6 +132,30 @@ public:
                              double columnPitchMeters,
                              const std::vector<double>& phasesRadians,
                              double reflectionEfficiency = 1.0);
+
+    enum PassiveIrsPath : uint32_t
+    {
+        IRS_DIRECT = 1,
+        IRS_WALL_BEFORE = 2,
+        IRS_WALL_AFTER = 4,
+    };
+
+    struct PassiveIrsWall
+    {
+        Vector centerMeters;
+        double azimuthDegrees; // front normal measured from +X around +Z
+        double widthMeters;
+        double heightMeters;
+        std::complex<double> reflection; // copolar field coefficient
+    };
+
+    /**
+     * Select a nonempty combination of PassiveIrsPath flags for the next Start().
+     * Call after ConfigurePassiveIrs(). Walls must coincide with finite vertical
+     * surfaces in the RT scene. List each physical surface once.
+     */
+    void ConfigurePassiveIrsPropagation(uint32_t paths,
+                                        const std::vector<PassiveIrsWall>& walls = {});
 
     /**
      * Apply a complete row-major phase profile at Simulator::Now().

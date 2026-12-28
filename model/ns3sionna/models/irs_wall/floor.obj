@@ -1,0 +1,7 @@
+# Floor defines the mobility bounds of the test scene.
+v -1 -3 0
+v 6 -3 0
+v 6 3 0
+v -1 3 0
+f 1 2 3
+f 1 3 4

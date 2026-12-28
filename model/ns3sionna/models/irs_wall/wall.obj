@@ -1,0 +1,7 @@
+# Finite vertical reflector at y = 2, normal -Y.
+v 0.25 2 0
+v 4.25 2 0
+v 4.25 2 3
+v 0.25 2 3
+f 1 2 3
+f 1 3 4

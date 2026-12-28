@@ -102,6 +102,8 @@ class SessionRouter:
             reply = ack(True)
             if init.HasField("passive_irs"):
                 reply.sim_ack.passive_irs_configured = True
+                reply.sim_ack.passive_irs_paths_configured = (
+                    init.passive_irs.HasField("path_mask"))
             return reply
         except Exception as error:
             logging.exception("Session initialization failed")

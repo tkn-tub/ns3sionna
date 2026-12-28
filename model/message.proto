@@ -49,6 +49,21 @@ message PassiveIrsConfig {
     double column_pitch_m = 10;
     repeated double phase_rad = 11 [packed = true]; // one phase per cell at the design carrier
     double reflection_efficiency = 12; // reflected power fraction, [0,1]
+    // Bits 1, 2 and 4 select direct, wall before IRS, and wall after IRS.
+    // Absent means direct only.
+    optional uint32 path_mask = 13;
+    repeated Wall walls = 14;
+
+    message Wall {
+        double x_m = 1;
+        double y_m = 2;
+        double z_m = 3;
+        double azimuth_deg = 4; // normal in horizontal plane, measured from +X
+        double width_m = 5;
+        double height_m = 6;
+        double reflection_real = 7; // complex copolar field reflection at carrier
+        double reflection_imag = 8;
+    }
 }
 
 message SimInitMessage {
@@ -155,6 +170,7 @@ message SimAck {
     bool no_error = 1; // indicates whether the processing was successful or not
     string error_msg = 2; // the error message in case of an error
     bool passive_irs_configured = 3; // confirms support for a requested panel
+    bool passive_irs_paths_configured = 4; // confirms support for explicit path selection
 }
 
 // send my NS3 to ask Sionna about current channel condition

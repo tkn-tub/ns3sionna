@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from common.message_pb2 import ChannelStateRequest, PassiveIrsConfig, SimInitMessage, Wrapper
+from irs_wall import SpecularIrsWall
 from mimo_data_contract import normalize_link_cfr
 from passive_irs import PassiveIrs, SPEED_OF_LIGHT, combine_siso_channel, visible_cells
 
@@ -129,6 +130,54 @@ class PassiveIrsTest(unittest.TestCase):
         cells = np.array([[0, 0, 1], [3, 0, 1], [0, 0, -0.5], [0, 0, 0]])
         np.testing.assert_array_equal(visible_cells(scene, [0, 0, -1], cells),
                                       [False, True, True, True])
+
+    def test_single_cell_wall_geometry_and_selective_clipping(self):
+        cell = np.array([[0.0, 0.0, 1.5]])
+        tx = np.array([2.0, -1.0, 1.5])
+        rx = np.array([3.0, 0.5, 1.5])
+        normal = np.array([1.0, 0.0, 0.0])
+        config = PassiveIrsConfig.Wall(x_m=2.25, y_m=2, z_m=1.5, azimuth_deg=-90,
+                                       width_m=4, height_m=3, reflection_real=0.5)
+
+        def trace(port, expected_x, expected_length, wall_config=config):
+            hits = []
+
+            def visibility(start, end):
+                start, end = np.broadcast_arrays(start, end)
+                probes = (start[:, 1] < 2) & (end[:, 1] > 2)
+                hits.extend((start[probes] + end[probes]) / 2)
+                return ~probes
+
+            indices, lengths, cosines = SpecularIrsWall(wall_config).trace(
+                port, cell, normal, visibility, 1e-5)
+            if expected_x is None:
+                self.assertEqual(indices.size, 0)
+            else:
+                np.testing.assert_array_equal(indices, [0])
+                np.testing.assert_allclose(hits, [[expected_x, 2, 1.5]], rtol=0, atol=1e-12)
+                np.testing.assert_allclose(lengths, [expected_length], rtol=0, atol=1e-12)
+                np.testing.assert_allclose(cosines, [port[0] / expected_length], rtol=0, atol=1e-12)
+
+        trace(tx, 0.8, np.sqrt(29))
+        trace(rx, 12 / 7, np.sqrt(21.25))
+        config.x_m, config.width_m = 0.75, 0.5
+        trace(tx, 0.8, np.sqrt(29))
+        trace(rx, None, None)
+        config.x_m = 1.75
+        trace(tx, None, None)
+        trace(rx, 12 / 7, np.sqrt(21.25))
+
+    def test_declared_wall_needs_scene_geometry_and_passive_coefficient(self):
+        config = PassiveIrsConfig.Wall(y_m=2, azimuth_deg=-90, width_m=10, height_m=10,
+                                       reflection_real=0.5, reflection_imag=-0.3)
+        port = np.array([2.0, -1.0, 1.5])
+        cell = np.array([[0.0, 0.0, 1.5]])
+        normal = np.array([1.0, 0.0, 0.0])
+        indices, _, _ = SpecularIrsWall(config).trace(port, cell, normal, open_segments, 1e-5)
+        self.assertEqual(indices.size, 0)
+        config.reflection_real = 1
+        with self.assertRaisesRegex(ValueError, "reflection coefficient"):
+            SpecularIrsWall(config)
 
     def test_server_returns_irs_only_link_in_existing_cfr_contract(self):
         from ns3sionna_server import SionnaEnv

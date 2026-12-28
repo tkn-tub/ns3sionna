@@ -1,0 +1,15 @@
+<scene version="2.1.0">
+    <bsdf type="diffuse" id="mat-itu_concrete">
+        <rgb name="reflectance" value="0.5"/>
+    </bsdf>
+    <shape type="obj" id="mesh-wall">
+        <string name="filename" value="wall.obj"/>
+        <boolean name="face_normals" value="true"/>
+        <ref id="mat-itu_concrete" name="bsdf"/>
+    </shape>
+    <shape type="obj" id="mesh-floor">
+        <string name="filename" value="floor.obj"/>
+        <boolean name="face_normals" value="true"/>
+        <ref id="mat-itu_concrete" name="bsdf"/>
+    </shape>
+</scene>
