@@ -3,21 +3,22 @@
 Run three live IEEE 802.11ax simulations on the bundled `simple_room` scene.
 Start with a single TCP link, enable a second antenna port at each end, then
 run a downlink scheduler with four single-antenna stations. The commands
-use the example executables from the [README quick start](../README.md#quick-start).
+use the example executables from the [installation and quick-start guide](quick-start.md).
 
 ## Start the ray-tracing server
 
-Activate the Python environment described in the README. From the ns-3.40
+Activate the Python environment from the quick start. From the ns-3.40
 root, open a terminal for the server and run:
 
 ```bash
 cd contrib/sionna/model/ns3sionna
-python -u ns3sionna_server.py --rt_fast
+python -u ns3sionna_router.py --bind tcp://127.0.0.1:5555 --rt-fast
 ```
 
-Wait for `Sionna server socket ready`. Leave this terminal running while you
-run the three clients. Start with port 5555 free. The server reports its
-backend at startup. The recorded tutorial run used `cuda_ad_mono_polarized`.
+Wait for `Sionna ROUTER ready at tcp://127.0.0.1:5555`. Leave this terminal
+running while you run the three clients. Start with port 5555 free. Each RT
+worker reports its backend when a client connects. The recorded tutorial run
+used `cuda_ad_mono_polarized`.
 The example uses a fast ray-tracing profile for a short demonstration.
 
 In a second terminal at the ns-3.40 root, create a fresh output directory:
