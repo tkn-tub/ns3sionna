@@ -289,14 +289,20 @@
   <div class="shead">
     <div class="kicker">Quick start</div>
     <h2>Three commands to a live link.</h2>
-    <p>Linux, ns-3.40, Python ≥ 3.11. The module lives under <code>contrib/sionna</code>; the server runs on CUDA or CPU
+    <p>Linux with the build dependencies, Python ≥ 3.11. Step 0 fetches the ns-allinone-3.40 bundle and
+    places this module under <code>contrib/sionna</code>; the server runs on CUDA or CPU
     (<a href="https://github.com/tkn-tub/ns3sionna/blob/main/model/ns3sionna/requirements_cpuonly.txt">CPU-only wheels</a>,
     <a href="https://github.com/tkn-tub/ns3sionna/blob/main/docker/docker_howto.md">Docker</a>,
     <a href="https://github.com/tkn-tub/ns3sionna/blob/main/singularity/singularity_howto.md">Singularity</a>).</p>
   </div>
   <div class="term">
     <div class="bar"><i style="background:#f87171"></i><i style="background:#fbbf24"></i><i style="background:#34d399"></i>bash — ns-3.40 root</div>
-<pre><span class="c"># 1 · build the module (patches + protobuf bindings applied automatically)</span>
+<pre><span class="c"># 0 · obtain ns-3.40 (ns-allinone bundle, as used by the Docker images)</span>
+<span class="g">wget</span> https://www.nsnam.org/releases/ns-allinone-3.40.tar.bz2
+<span class="g">tar xf</span> ns-allinone-3.40.tar.bz2 &amp;&amp; <span class="g">cd</span> ns-allinone-3.40/ns-3.40
+<span class="g">git clone</span> https://github.com/tkn-tub/ns3sionna.git contrib/sionna
+
+<span class="c"># 1 · build the module (patches + protobuf bindings applied automatically)</span>
 <span class="g">./ns3 configure</span> --enable-examples --enable-tests \
   --enable-modules=sionna,wifi,internet,applications,buildings,lte
 <span class="g">cmake --build</span> cmake-cache -j 4
