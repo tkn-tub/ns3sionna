@@ -210,6 +210,8 @@ def build_parser():
     rt.add_argument("--rt-fast", action="store_true")
     rt.add_argument("--rt-mode", type=int, choices=(1, 2, 3),
                     help="Use a numerical RT preset (1=fast, 2=normal, 3=ultra)")
+    parser.add_argument("--rt-samples-per-src", type=int, help="Override the startup ray budget per source")
+    parser.add_argument("--rt-max-depth", type=int, help="Override the startup limit on ray interactions")
     parser.add_argument("--dashboard", action="store_true",
                         help="Serve the live web dashboard (self-contained UI "
                              "plus JSON/SSE API) for the router sessions")
@@ -217,13 +219,13 @@ def build_parser():
                         help="HTTP port for --dashboard (default: 8080)")
     execution = parser.add_mutually_exclusive_group()
     execution.add_argument("--isolated-worker", action="store_true",
-                           help="Use an isolated RT worker (default for standard RT flags)")
+                           help="Use an isolated RT worker (default)")
     execution.add_argument("--in-process", action="store_true",
                            help="Run RT in the ROUTER without recovery")
     checkpoints = parser.add_mutually_exclusive_group()
     checkpoints.add_argument("--static-checkpoint", action="store_true")
     checkpoints.add_argument("--mobility-checkpoint", action="store_true",
-                             help="Restore mobility state after a worker crash (default)")
+                             help="Require mobility checkpoints (used by default where supported)")
     checkpoints.add_argument("--replay", action="store_true",
                              help="Restore a worker by replaying previous requests")
     parser.add_argument("--worker-timeout", type=float, default=30)
@@ -232,28 +234,10 @@ def build_parser():
 
 
 def resolve_execution_mode(args, parser):
-    """Return True when RT runs in an isolated worker.
-
-    ``--dashboard`` is orthogonal to the execution mode: the dashboard hooks
-    adapt to the session env (including the isolated-worker proxy), so the
-    dashboard no longer forces in-process mode. ``--rt-mode`` is a STARTUP
-    flag that configures the in-process server env, so it keeps the ROUTER
-    in-process; the isolated worker takes its initial bundle from ``--rt-fast``
-    instead. Runtime rt_mode switching (the dashboard's RT-mode buttons) is a
-    separate concern and works for BOTH modes — in-process via
-    SionnaEnv.set_rt_mode, isolated via IsolatedSession.set_rt_mode over the
-    worker control channel — so it is not gated by this startup flag.
-    """
-    rt_presets = args.rt_mode is not None
-    explicit_recovery = args.static_checkpoint or args.mobility_checkpoint or args.replay
-    isolated = args.isolated_worker or not (args.in_process or rt_presets)
-    if explicit_recovery and not isolated:
+    """Run isolated workers unless the user explicitly selects in-process RT."""
+    if args.in_process and (args.static_checkpoint or args.mobility_checkpoint or args.replay):
         parser.error("Checkpoint and replay modes require an isolated worker")
-    if isolated and args.rt_mode is not None:
-        parser.error("--isolated-worker does not support the startup --rt-mode flag "
-                     "(use --rt-fast for the initial bundle; runtime switching via the "
-                     "dashboard RT-mode buttons works for isolated workers)")
-    return isolated
+    return not args.in_process
 
 
 def main():
@@ -261,12 +245,23 @@ def main():
     args = parser.parse_args()
     if args.max_sessions < 1 or not 0 < args.idle_timeout < float("inf"):
         parser.error("session count and idle timeout must be positive and finite")
+    if args.rt_samples_per_src is not None and args.rt_samples_per_src < 1:
+        parser.error("--rt-samples-per-src must be positive")
+    if args.rt_max_depth is not None and args.rt_max_depth < 0:
+        parser.error("--rt-max-depth must be nonnegative")
     isolated = resolve_execution_mode(args, parser)
     if isolated:
         if not 0 < args.worker_timeout < float("inf") or args.worker_journal_bytes < 1:
             parser.error("worker timeout and journal limit must be positive and finite")
-        session_factory = SessionFactory(args.model_folder, args.rt_fast, args.static_checkpoint,
-                                         not (args.static_checkpoint or args.replay))
+        mobility_checkpoint = True if args.mobility_checkpoint else None
+        if args.static_checkpoint or args.replay:
+            mobility_checkpoint = False
+        session_factory = SessionFactory(args.model_folder, args.rt_fast,
+                                         static_checkpoint=args.static_checkpoint,
+                                         mobility_checkpoint=mobility_checkpoint,
+                                         rt_mode=args.rt_mode,
+                                         rt_samples_per_src=args.rt_samples_per_src,
+                                         rt_max_depth=args.rt_max_depth)
 
         def factory():
             return IsolatedSession(session_factory, timeout=args.worker_timeout,
@@ -275,12 +270,11 @@ def main():
         from ns3sionna_server import SionnaEnv   # Imports Sionna before Mitsuba.
         import mitsuba
 
-        if mitsuba.variant() != "cuda_ad_mono_polarized":
-            parser.error(f"CUDA ray tracing required, got {mitsuba.variant()}")
         print(f"Mitsuba variant: {mitsuba.variant()}", flush=True)
 
         options = dict(model_folder=args.model_folder, rt_fast=args.rt_fast,
-                       default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
+                       default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False,
+                       rt_samples_per_src=args.rt_samples_per_src, rt_max_depth=args.rt_max_depth)
         if args.rt_mode is not None:
             if not hasattr(SionnaEnv, "set_rt_mode"):
                 parser.error("--rt-mode requires RT-preset support (SionnaEnv.set_rt_mode)")
@@ -293,6 +287,7 @@ def main():
             socket.setsockopt(zmq.LINGER, 0)
             socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
             socket.bind(args.bind)
+            endpoint = socket.getsockopt_string(zmq.LAST_ENDPOINT)
             if args.dashboard:
                 from dashboard.router import RouterDashboard
                 if not isolated and not hasattr(SionnaEnv, "set_rt_mode"):
@@ -302,14 +297,13 @@ def main():
                 # modes: in-process via SionnaEnv.set_rt_mode, isolated via
                 # IsolatedSession.set_rt_mode (the "\x02" worker control
                 # channel, journaled so a worker restart re-applies it). The
-                # startup --rt-mode flag remains in-process-only (see
-                # resolve_execution_mode); this is the runtime dashboard path.
-                router.dashboard = RouterDashboard(args.bind,
+                # startup preset is passed to the worker before any runtime changes.
+                router.dashboard = RouterDashboard(endpoint,
                                                    model_folder=args.model_folder,
                                                    rt_mode_control=True,
                                                    rt_fast=args.rt_fast)
                 router.dashboard.start(args.dashboard_port)
-            print(f"Sionna ROUTER ready at {args.bind}", flush=True)
+            print(f"Sionna ROUTER ready at {endpoint}", flush=True)
             try:
                 router.serve(socket)
             except KeyboardInterrupt:

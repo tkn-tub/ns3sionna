@@ -147,8 +147,10 @@ class SionnaPropagationCache : public ns3::Object
         // dimension-safe small-scale fading
         MimoChannelMatrix GetPropagationChannelMatrix(Ptr<const MobilityModel> a,
                                                        Ptr<const MobilityModel> b) const;
+        /** When requireCurrentTime is true, reuse only a snapshot stamped Simulator::Now(). */
         SionnaChannelSample GetPropagationChannelSample(Ptr<const MobilityModel> a,
-                                                        Ptr<const MobilityModel> b) const;
+                                                        Ptr<const MobilityModel> b,
+                                                        bool requireCurrentTime = false) const;
 
         /**
          * Decode a CFR response. Missing antenna dimensions denote legacy 1x1.
@@ -304,7 +306,8 @@ class SionnaPropagationCache : public ns3::Object
 
         /** Borrow only inside one getter. An uncached reply belongs to its caller's scratch. */
         const CacheEntry& GetPropagationData(Ptr<MobilityModel> a, Ptr<MobilityModel> b,
-                                             CacheEntry& uncached) const;
+                                             CacheEntry& uncached,
+                                             bool requireCurrentTime = false) const;
 
         MimoChannelMatrix GetDirectedChannel(const CacheEntry& entry,
                                              Ptr<const MobilityModel> a,

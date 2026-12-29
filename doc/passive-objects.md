@@ -165,7 +165,7 @@ Die automatische CPU-Suite enthält `test_passive_objects.py` mit Tests
 für Waypoint-Kinematik, Validierung, Animation, Attachments und
 Protobuf-Round-trips. Ein Protobuf-Test prüft die getrennten Felder für
 die RIS-Konfiguration (15) und passive Objekte (16).
-Die [ai1-Befehle](#ai1-build-und-tests-mit-sionna220) führen diese Tests
+Die [ai1-Befehle](#ai1-build-und-tests-mit-sionna220) aus der Migration führen diese Tests
 sowie die bestehenden IRS-Regressionen aus. Der native Versuch prüft
 zudem die CSI-Aufnahmen und den Positionsabgleich zwischen ns-3 und
 der Ground-Truth-Trajektorie des angekoppelten Telefons.
@@ -188,9 +188,11 @@ Passive Objekte und ein RIS können im klassischen positionsbasierten
 RT-Pfad in derselben Szene konfiguriert werden. Die direkte RIS-
 Fokus-API für einen angekoppelten TX oder RX wird abgelehnt. Explizite
 Zellphasen sind auch in dieser Konfiguration möglich.
-Der eigenständige Sionna-Server oder der In-Process-ROUTER unterstützt
-passive Objekte. Für isolierte Worker ist die Wiederherstellung von
-Mesh-, Heading- und Ground-Truth-Zustand nicht implementiert.
+Der ROUTER verwendet standardmäßig isolierte Worker mit Mobility-Checkpoint.
+Nach einem Worker-Ausfall lädt er die Meshes erneut, stellt Waypoint-Zustand,
+Gehphase und Heading wieder her und schreibt die Ground-Truth-Datei ab
+dem letzten bestätigten Stand fort. Jede gleichzeitige Sitzung benötigt
+einen eigenen Ground-Truth-Pfad.
 [RIS-Anleitung](ris.md) · [RT-Worker-Recovery](rt-worker-recovery.md)
 
 ## ai1-Build und Tests mit sionna220

@@ -20,12 +20,16 @@ import os
 import struct
 import tempfile
 import unittest
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from common import message_pb2
 from mobility import WaypointMobility, ConstantMobility
 import ns3sionna_server as server
+from rt_worker_session import IsolatedSession, SessionFactory
+from ns3sionna_router import SessionRouter
 
 
 def _waypoint_msg(x, y, z, pause=0.0):
@@ -812,6 +816,98 @@ class RadioNodeWaypointMobilityTest(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             env._init_mobility(message)
         self.assertIn("Node 1", str(ctx.exception))
+
+
+@dataclass
+class PassiveRecoveryFactory(SessionFactory):
+    gt_path: str = ""
+    fault_marker: str = ""
+
+    def __call__(self):
+        os.environ["NS3SIONNA_PASSIVE_GT_CSV"] = self.gt_path
+        env = server.SionnaEnv(self.model_folder, rt_fast=True, VERBOSE=False)
+        env.rt_samples_per_src = 16
+        compute = env.compute_cfr
+
+        def compute_with_fault(request, reply):
+            compute(request, reply)
+            if self.fault_marker and request.time == 1_500_000_000:
+                marker = Path(self.fault_marker)
+                if not marker.exists():
+                    marker.touch()
+                    # The failed request has already written two GT rows.
+                    raise RuntimeError("OptiX test: module compilation failed")
+
+        env.compute_cfr = compute_with_fault
+        return self._dispatch_for_env(env)
+
+
+class PassiveRecoveryTest(unittest.TestCase):
+    def test_recovers_animated_attachment_and_truncates_unacknowledged_gt(self):
+        models = Path(__file__).resolve().parents[1] / "models"
+        init = _init_msg(node_ids=(0, 1), mode=server.SionnaEnv.MODE_P2P, coherence_ms=1)
+        init.scene_fname = "simple_room/simple_room.xml"
+        init.time_evo_model = "position"
+        init.seed = 1
+        init.frequency, init.channel_bw, init.fft_size, init.subcarrier_spacing = 5210, 20, 256, 78125
+        for node in init.nodes:
+            pos = node.constant_position_model.position
+            pos.x, pos.y, pos.z = 1 + node.id, 1.5, 1.0
+        passive = init.passive_objects.add()
+        passive.CopyFrom(_passive_msg(mesh_file="", speed=1, waypoints=(
+            (2.1, 2.0, 0.86), (2.1, 3.0, 0.86, 1), (2.5, 3.0, 0.86))))
+        passive.animation.manifest_file = "meshes/human_walk/human_walk_animation.json"
+        attachment = passive.attachments.add(node_id=1, follow_heading=True)
+        attachment.offset.x = 0.3
+
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            def run(name, fault):
+                gt = directory / (name + ".csv")
+                factory = PassiveRecoveryFactory(str(models), True, mobility_checkpoint=None,
+                                                 gt_path=str(gt), fault_marker=fault)
+                session = IsolatedSession(factory, timeout=30, max_journal_bytes=1_000_000)
+                router = SessionRouter(lambda: session, max_sessions=1, idle_timeout=60)
+                peer = b"passive-recovery-test"
+                try:
+                    ack = router.dispatch(peer, message_pb2.Wrapper(sim_init_msg=init).SerializeToString())
+                    self.assertTrue(ack.sim_ack.no_error, ack.sim_ack.error_msg)
+                    self.assertTrue(ack.sim_ack.passive_objects_configured)
+                    results = []
+                    for time in (500_000_000, 1_500_000_000, 2_200_000_000):
+                        request = message_pb2.ChannelStateRequest(tx_node=0, rx_node=1, time=time)
+                        wire = message_pb2.Wrapper(channel_state_request=request).SerializeToString()
+                        reply = router.dispatch(peer, wire)
+                        self.assertTrue(reply.HasField("channel_state_response"), reply)
+                        results.append(reply)
+                    return results, gt.read_text().splitlines(), session.worker.restarts
+                finally:
+                    if peer in router.sessions:
+                        router.close(peer, "test-complete")
+                    else:
+                        session.release()
+
+            steady, steady_gt, no_restarts = run("control", "")
+            recovered, recovered_gt, restarts = run("recovery", str(directory / "fault"))
+            self.assertEqual(no_restarts, 0)
+            self.assertEqual(restarts, 1)
+            for actual, expected in zip(recovered, steady, strict=True):
+                actual_link = actual.channel_state_response.csi[0].rx_nodes[0]
+                expected_link = expected.channel_state_response.csi[0].rx_nodes[0]
+                # RT kernels can vary by a few floating-point ULPs across processes.
+                np.testing.assert_allclose(actual_link.csi_real, expected_link.csi_real,
+                                           rtol=1e-4, atol=1e-5)
+                np.testing.assert_allclose(actual_link.csi_imag, expected_link.csi_imag,
+                                           rtol=1e-4, atol=1e-5)
+                self.assertAlmostEqual(actual_link.wb_loss, expected_link.wb_loss, places=4)
+                for field in ("csi_real", "csi_imag", "wb_loss"):
+                    actual_link.ClearField(field)
+                    expected_link.ClearField(field)
+                self.assertEqual(actual, expected)
+            self.assertEqual(recovered_gt, steady_gt)
+            self.assertEqual(len(recovered_gt), 7)
+            pause = recovered[1].channel_state_response.csi[0].rx_nodes[0].position
+            np.testing.assert_allclose([pause.x, pause.y, pause.z], [2.1, 3.3, .86], atol=1e-8)
 
 
 if __name__ == "__main__":

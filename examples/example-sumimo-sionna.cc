@@ -170,6 +170,7 @@ main(int argc, char* argv[])
     double speed = 0;
     bool logSnr = false;
     std::string serverUrl = "tcp://localhost:5555";
+    std::string apartmentRis;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("antennas", "Antennas at the AP and at the station, 1--8", antennas);
@@ -177,13 +178,18 @@ main(int argc, char* argv[])
     cmd.AddValue("simTime", "Simulated time in s; traffic starts at 1 s", g_simTimeS);
     cmd.AddValue("snr", "Also write the mean SNR per 100 ms", logSnr);
     cmd.AddValue("serverUrl", "Running Sionna server", serverUrl);
+    cmd.AddValue("apartmentRis", "Apartment comparison mode: off or on (requires external apartment scene)", apartmentRis);
     cmd.Parse(argc, argv);
     NS_ABORT_MSG_UNLESS(antennas >= 1 && antennas <= 8, "antennas must be 1--8");
     NS_ABORT_MSG_UNLESS(speed >= 0, "speed must not be negative");
     NS_ABORT_MSG_UNLESS(g_simTimeS > START_S, "simTime must be larger than the 1 s traffic start");
 
     const uint32_t channelWidth = 20;
-    const double txPowerDbm = 20;
+    const bool apartment = !apartmentRis.empty();
+    NS_ABORT_MSG_IF(apartment && (apartmentRis != "off" && apartmentRis != "on"),
+                    "Use --apartmentRis=off or --apartmentRis=on");
+    NS_ABORT_MSG_IF(apartment && (antennas != 1 || speed != 0), "The apartment comparison uses static SISO");
+    const double txPowerDbm = apartment ? -8.0 : 20.0;
     const double noiseFigureDb = 7;
     RngSeedManager::SetSeed(1);
     Config::SetDefault("ns3::TcpL4Protocol::SocketType", TypeIdValue(TypeId::LookupByName("ns3::TcpCubic")));
@@ -195,7 +201,8 @@ main(int argc, char* argv[])
 
     // Ray-traced channel: the Sionna server computes the per-subcarrier channel
     // between every pair of AP and station antennas.
-    SionnaHelper sionnaHelper("simple_room/simple_room.xml", serverUrl);
+    SionnaHelper sionnaHelper(apartment ? "apartment/apartment.xml" : "simple_room/simple_room.xml",
+                              serverUrl);
     g_cache = CreateObject<SionnaPropagationCache>();
     g_cache->SetSionnaHelper(sionnaHelper);
 
@@ -273,8 +280,8 @@ main(int argc, char* argv[])
     }
     mobility.Install(staNode);
     mobility.AssignStreams(NodeContainer(apNode, staNode), 1000000);
-    apNode.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(1, 2, 1));
-    staNode.Get(0)->GetObject<MobilityModel>()->SetPosition(Vector(4, 2, 1));
+    apNode.Get(0)->GetObject<MobilityModel>()->SetPosition(apartment ? Vector(-1, 0.5, 1.5) : Vector(1, 2, 1));
+    staNode.Get(0)->GetObject<MobilityModel>()->SetPosition(apartment ? Vector(-3.75, 2.75, 1.5) : Vector(4, 2, 1));
 
     auto apWifiPhy = DynamicCast<WifiNetDevice>(apDevice.Get(0))->GetPhy();
     auto staWifiPhy = DynamicCast<WifiNetDevice>(staDevice.Get(0))->GetPhy();
@@ -331,10 +338,25 @@ main(int argc, char* argv[])
                            channelWidth,
                            getFFTSize(WIFI_STANDARD_80211ax, channelWidth),
                            getSubcarrierSpacing(WIFI_STANDARD_80211ax),
-                           0);
+                           apartment ? 1000 : 0);
     sionnaHelper.SetMode(2);     // point-to-multipoint ray tracing
     sionnaHelper.SetSubMode(16); // ray-tracing depth
+    if (apartment)
+    {
+        sionnaHelper.ConfigureTransmitArray(1, 1, 0.5, 0.5, "iso", "V");
+        sionnaHelper.ConfigureReceiveArray(1, 1, 0.5, 0.5, "iso", "V");
+    }
+    if (apartmentRis == "on")
+    {
+        // A 20×20 panel mounted 3 cm in front of the south-facing wall beside the doorway.
+        sionnaHelper.ConfigurePassiveIrs(Vector(-2.6, 3.452, 1.6), -90, 0, 0,
+                                         20, 20, 0.025, 0.025, std::vector<double>(400, 0.0), 0.8);
+    }
     sionnaHelper.Start();
+    if (apartmentRis == "on")
+    {
+        sionnaHelper.FocusPassiveIrs(apNode.Get(0), staNode.Get(0));
+    }
     Simulator::Stop(Seconds(g_simTimeS) + NanoSeconds(1)); // include the final report
     Simulator::Run();
 

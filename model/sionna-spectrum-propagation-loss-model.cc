@@ -250,7 +250,12 @@ SionnaSpectrumPropagationLossModel::GetTypeId()
                             "node, and per-user link result",
                             MakeTraceSourceAccessor(
                                 &SionnaSpectrumPropagationLossModel::m_dlMuMimoRxTrace),
-                            "ns3::TracedCallback::Uint64Uint32Uint32Uint32HeDlMuMimoUserResult");
+                            "ns3::TracedCallback::Uint64Uint32Uint32Uint32HeDlMuMimoUserResult")
+            .AddTraceSource("BroadcastCsiRx",
+                            "Sionna broadcast CSI at the receiver's spectrum input",
+                            MakeTraceSourceAccessor(
+                                &SionnaSpectrumPropagationLossModel::m_broadcastCsiRxTrace),
+                            "ns3::SionnaSpectrumPropagationLossModel::BroadcastCsiRxCallback");
     return tid;
 }
 
@@ -258,6 +263,25 @@ void
 SionnaSpectrumPropagationLossModel::SetPropagationCache(Ptr<SionnaPropagationCache> propagationCache)
 {
     m_propagationCache = propagationCache;
+}
+
+void
+SionnaSpectrumPropagationLossModel::PrepareBroadcastCsi(
+    uint64_t ppduId,
+    Ptr<const MobilityModel> transmitter,
+    const std::vector<Ptr<const MobilityModel>>& receivers)
+{
+    NS_ABORT_MSG_UNLESS(m_propagationCache && !m_fixedChannelEnabled,
+                        "Broadcast CSI requires the live Sionna propagation cache");
+    BroadcastCsi broadcast{ppduId, {}};
+    for (const auto& receiver : receivers)
+    {
+        const auto receiverId = receiver->GetObject<Node>()->GetId();
+        auto sample = m_propagationCache->GetPropagationChannelSample(transmitter, receiver,
+                                                                     /* requireCurrentTime */ true);
+        broadcast.samples.emplace(receiverId, std::move(sample));
+    }
+    m_broadcastCsi.insert_or_assign(transmitter->GetObject<Node>()->GetId(), std::move(broadcast));
 }
 
 void
@@ -855,9 +879,25 @@ SionnaSpectrumPropagationLossModel::DoCalcRxPowerSpectralDensity(Ptr<const Spect
                     "Physical propagation for this link requires a cache or fixed CFR");
 
     std::optional<SionnaChannelSample> liveSample;
+    bool tracedBroadcast = false;
     if (!transmissionReceiver && !muReceiver && !m_fixedChannelEnabled)
     {
-        liveSample.emplace(m_propagationCache->GetPropagationChannelSample(a, b));
+        const auto broadcast = m_broadcastCsi.find(aId);
+        if (hasWifiPpdu && broadcast != m_broadcastCsi.end() &&
+            wifiParams->ppdu->GetUid() == broadcast->second.ppduId)
+        {
+            const auto receiver = broadcast->second.samples.find(bId);
+            if (receiver != broadcast->second.samples.end())
+            {
+                liveSample.emplace(receiver->second);
+                tracedBroadcast = true;
+                m_broadcastCsiRxTrace(broadcast->second.ppduId, bId, *liveSample);
+            }
+        }
+        if (!liveSample)
+        {
+            liveSample.emplace(m_propagationCache->GetPropagationChannelSample(a, b));
+        }
     }
     // SpectrumChannel has already applied the scalar wideband path loss.
     const double wbLoss =
@@ -1346,7 +1386,9 @@ SionnaSpectrumPropagationLossModel::DoCalcRxPowerSpectralDensity(Ptr<const Spect
     }
 
     // Common fields and bystanders have no addressed MU payload to annotate.
-    if (isHeMu && !addressedMuPsdu)
+    // Measured broadcasts use receiver-local trace data. Their shared packet
+    // payload cannot carry one mutable CFR tag per listener.
+    if (tracedBroadcast || (isHeMu && !addressedMuPsdu))
     {
         return rxPsd;
     }
@@ -1365,6 +1407,20 @@ SionnaSpectrumPropagationLossModel::DoCalcRxPowerSpectralDensity(Ptr<const Spect
             isHeMu ? addressedMuPsdu : ppdu->GetPsdu();
         NS_ABORT_MSG_IF(!psdu,
                         "Wi-Fi PPDU has no PSDU addressed to this receiver");
+
+        // Unicast data payloads can be shared by PPDU copies delivered to
+        // every listener. An overhearing station must not overwrite the
+        // addressed receiver's CSI.
+        const auto txInterface = DynamicCast<WifiSpectrumPhyInterface>(params->txPhy);
+        if (!isHeMu && txInterface && psdu->GetHeader(0).IsData() && !psdu->GetAddr1().IsGroup())
+        {
+            const auto rxPhy = GetSpectrumWifiPhy(b, txInterface->GetChannel());
+            const auto rxDevice = DynamicCast<WifiNetDevice>(rxPhy->GetDevice());
+            if (psdu->GetAddr1() != rxDevice->GetMac()->GetAddress())
+            {
+                return rxPsd;
+            }
+        }
 
         CFRTag tag;
         tag.SetComplexes(std::move(tagCoefficients));

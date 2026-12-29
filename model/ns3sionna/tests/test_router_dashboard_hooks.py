@@ -136,13 +136,11 @@ class TestResolveExecutionMode(unittest.TestCase):
     def test_dashboard_with_in_process(self):
         self.assertFalse(self.mode(["--dashboard", "--in-process"]))
 
-    def test_rt_mode_keeps_in_process(self):
-        self.assertFalse(self.mode(["--rt-mode", "1"]))
-        self.assertFalse(self.mode(["--rt-mode", "1", "--dashboard"]))
-
-    def test_isolated_rejects_rt_mode(self):
-        with self.assertRaises(SystemExit):
-            self.mode(["--isolated-worker", "--rt-mode", "1"])
+    def test_rt_mode_keeps_recovery_unless_in_process_is_explicit(self):
+        self.assertTrue(self.mode(["--rt-mode", "1"]))
+        self.assertTrue(self.mode(["--rt-mode", "1", "--dashboard"]))
+        self.assertTrue(self.mode(["--isolated-worker", "--rt-mode", "1"]))
+        self.assertFalse(self.mode(["--in-process", "--rt-mode", "1"]))
 
     def test_checkpoint_requires_isolated(self):
         for flag in ("--static-checkpoint", "--replay"):
