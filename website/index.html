@@ -188,11 +188,12 @@
 <header><div class="wrap">
   <div class="hero">
     <div>
-      <div class="kicker">ns-3 · IEEE 802.11ax · NVIDIA Sionna RT</div>
+      <div class="kicker">ns-3 · IEEE 802.11 · NVIDIA Sionna RT</div>
       <h1>Ray-traced Wi-Fi simulation, <span class="grad">from EM field to goodput.</span></h1>
-      <p class="lede">ns3sionna connects the IEEE 802.11 stack in <b>ns-3</b> to <b>NVIDIA Sionna RT</b>:
-      physically rendered wideband channels drive real MAC, scheduling and TCP — for SISO,
-      single-user MIMO and downlink/uplink <b>HE MU-MIMO</b> in indoor and outdoor scenes.</p>
+      <p class="lede">ns3sionna connects the IEEE 802.11 protocol stack in <b>ns-3</b> to <b>NVIDIA Sionna RT</b>:
+      physically rendered wideband MIMO channels drive real PHY/MAC, scheduling and transport layer —
+      for SISO, single-user MIMO and downlink/uplink <b>HE MU-MIMO</b> in indoor and outdoor scenes.
+      Realistic channel state information (CSI) is available for sensor applications.</p>
       <div class="cta">
         <a class="btn btn-primary" href="#quickstart">Quick start →</a>
         <a class="btn btn-ghost" href="https://github.com/tkn-tub/ns3sionna">Browse source</a>
@@ -213,9 +214,9 @@
 
   <div class="stats" style="margin-top:64px">
     <div class="stat"><div class="n">802.11<em>ax</em></div><div class="l">HE SISO, SU-MIMO, DL/UL MU-MIMO over real ray-traced CSI</div></div>
-    <div class="stat"><div class="n">2×2 · 4<em>STA</em></div><div class="l">spatial multiplexing, MRT/SVD beamforming, ZF/MMSE detection</div></div>
+    <div class="stat"><div class="n"><em>K</em>×<em>K</em> MIMO</div><div class="l">K = maximum supported antennas per node (8); spatial multiplexing, MRT/SVD beamforming, ZF/MMSE detection</div></div>
     <div class="stat"><div class="n">GPU<em>·</em>CPU</div><div class="l">Dr.Jit backends: cuda_ad_mono_polarized or LLVM CPU fallback</div></div>
-    <div class="stat"><div class="n">TGax S1–S4a</div><div class="l">evaluation scenarios plus full Munich outdoor scene</div></div>
+    <div class="stat"><div class="n">TGax S1–S4a</div><div class="l">Standardized evaluation scenarios</div></div>
   </div>
 </div></header>
 
@@ -224,7 +225,9 @@
     <div class="kicker">Capabilities</div>
     <h2>One wire protocol between network simulation and ray tracing.</h2>
     <p>Sionna RT computes propagation delay, wideband path loss and complex channel matrices
-    per subcarrier. ns-3 turns them into precoding, detection, SINR and packet error — everything in between is a documented, testable model.</p>
+    per antenna pair and subcarrier — including reconfigurable intelligent surfaces (IRS/RIS),
+    whose cell contributions are combined coherently over the same wire contract.
+    ns-3 turns them into precoding, detection, SINR and packet error — everything in between is a documented, testable model.</p>
   </div>
   <div class="grid">
     <div class="card"><div class="ico">📡</div><h3>Live ray-traced channels</h3>
@@ -260,7 +263,7 @@
     <div class="link"><span class="ar">⇄</span>Mitsuba 3<br>Dr.Jit<br><span style="color:var(--muted)">CUDA · CPU</span></div>
     <div class="node">
       <h4>Sionna RT 2.2</h4><div class="sub">NVIDIA ray tracing</div>
-      <ul><li>Wideband path loss</li><li>Delay &amp; angle info</li><li>Complex channel matrices</li><li>GPU-accelerated tracing</li></ul>
+      <ul><li>Wideband path loss</li><li>Delay &amp; angle info</li><li>MIMO channel computation per antenna pair</li><li>GPU-accelerated tracing</li></ul>
     </div>
   </div>
 </div></section>
@@ -268,7 +271,7 @@
 <section id="examples"><div class="wrap">
   <div class="shead">
     <div class="kicker">Gallery</div>
-    <h2>From simple_room to Munich streets.</h2>
+    <h2>From simple room to complex outdoor spaces.</h2>
     <p>Every picture below comes with a runnable launcher, scene files and result plots in
     <a href="https://github.com/tkn-tub/ns3sionna/tree/main/examples"><code>examples/</code></a>.</p>
   </div>
