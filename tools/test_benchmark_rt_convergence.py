@@ -291,8 +291,11 @@ class TestConvergenceExport(unittest.TestCase):
             config = base.message_pb2.SimInitMessage.FromString(config_path.read_bytes())
             case = next(case for case in convergence.CASES if case[0] == case_id)
             base.validate_configuration(config, case[1], (case[2], 0, 0), (case[3], 0, 0), seed)
+            expected_configuration = dict(record["configuration"])
+            # Exports made before passive objects omit this repeated field.
+            expected_configuration.setdefault("passive_objects", [])
             self.assertEqual(base.MessageToDict(config, preserving_proto_field_name=True,
-                always_print_fields_with_no_presence=True), record["configuration"])
+                always_print_fields_with_no_presence=True), expected_configuration)
             self.assertEqual(len(record["traces"]), 6)
             for trace in record["traces"]:
                 budget, repetition = trace["samples_per_src"], trace["repetition"]
