@@ -111,6 +111,12 @@ build_lib_example(
 )
 
 
+build_lib_example(
+        NAME ns3sionna-example-sionna-micro-doppler-attached-phone
+        SOURCE_FILES example-sionna-micro-doppler-attached-phone.cc
+        LIBRARIES_TO_LINK ${libsionna} ${libwifi} ${libbuildings} ${libinternet} ${libapplications}
+)
+
 # performance & benchmark scripts
 
 build_lib_example(

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include "ns3/core-module.h"
@@ -207,6 +208,93 @@ void
 SionnaHelper::ClearNodeOrientations()
 {
     m_nodeOrientations.clear();
+}
+
+void
+SionnaHelper::AddPassiveObject(const SionnaPassiveObject& object)
+{
+    if (object.id < PASSIVE_OBJECT_ID_MIN)
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: id must be >= " +
+                                    std::to_string(PASSIVE_OBJECT_ID_MIN) +
+                                    " (passive object ID range)");
+    }
+    for (const auto& existing : m_passiveObjects)
+    {
+        if (existing.id == object.id)
+        {
+            throw std::invalid_argument("SionnaHelper::AddPassiveObject: duplicate passive object id " +
+                                        std::to_string(object.id));
+        }
+    }
+    if (object.meshFile.empty() && object.animationManifest.empty())
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: either meshFile or animationManifest must be set");
+    }
+    if (!object.meshFile.empty() && !object.animationManifest.empty())
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: meshFile and animationManifest are mutually exclusive");
+    }
+    if (!object.animationManifest.empty() && object.hasOrientation)
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: explicit orientation is not supported "
+                                    "for animated meshes (use alignToHeading)");
+    }
+    if (!std::isfinite(object.speed) || object.speed <= 0.0)
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: speed must be finite and > 0");
+    }
+    if (object.waypoints.empty())
+    {
+        throw std::invalid_argument("SionnaHelper::AddPassiveObject: at least one waypoint is required");
+    }
+    for (const auto& [position, pause] : object.waypoints)
+    {
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+        {
+            throw std::invalid_argument("SionnaHelper::AddPassiveObject: waypoint position must be finite");
+        }
+        if (!std::isfinite(pause) || pause < 0.0)
+        {
+            throw std::invalid_argument("SionnaHelper::AddPassiveObject: waypoint pause must be finite and >= 0");
+        }
+    }
+    // Attachments: radio nodes rigidly co-moving with this object. Offsets must
+    // be finite and a radio node may be attached to at most one passive object.
+    // (Whether the node id exists among the radio nodes is checked at Start(),
+    // when the global node container is available.)
+    {
+        std::set<uint32_t> attachedHere;
+        for (const auto& attachment : object.attachments)
+        {
+            if (!std::isfinite(attachment.offset.x) || !std::isfinite(attachment.offset.y) ||
+                !std::isfinite(attachment.offset.z))
+            {
+                throw std::invalid_argument("SionnaHelper::AddPassiveObject: attachment offset must be finite");
+            }
+            if (!attachedHere.insert(attachment.nodeId).second)
+            {
+                throw std::invalid_argument("SionnaHelper::AddPassiveObject: radio node " +
+                                            std::to_string(attachment.nodeId) + " is attached more than once");
+            }
+        }
+        for (const auto& existing : m_passiveObjects)
+        {
+            for (const auto& existingAttachment : existing.attachments)
+            {
+                for (const auto& attachment : object.attachments)
+                {
+                    if (existingAttachment.nodeId == attachment.nodeId)
+                    {
+                        throw std::invalid_argument("SionnaHelper::AddPassiveObject: radio node " +
+                                                    std::to_string(attachment.nodeId) +
+                                                    " is already attached to another passive object");
+                    }
+                }
+            }
+        }
+    }
+    m_passiveObjects.push_back(object);
 }
 
 int64_t
@@ -694,6 +782,24 @@ SionnaHelper::Start()
                 ns3sionna::SimInitMessage::NodeInfo::RandomWalkModel::RandomVariableStream* direction = random_walk_model->mutable_direction();
                 RandomVariableStreamMessage(direction, sionnaMobilityModel->GetDirection());
             }
+            else if (sionnaMobilityModel->GetModel() == "Waypoint")
+            {
+                // Predefined polyline path (Option C): the server simulates the
+                // motion analytically. The first waypoint is the start position.
+                const auto& waypoints = sionnaMobilityModel->GetWaypoints();
+                NS_ASSERT_MSG(!waypoints.empty(), "Waypoint mobility model requires at least one waypoint.");
+                ns3sionna::SimInitMessage::NodeInfo::WaypointModel* waypoint_model = node_info->mutable_waypoint_model();
+                waypoint_model->set_speed(sionnaMobilityModel->GetWaypointSpeed());
+                for (const auto& [waypointPosition, pause] : waypoints)
+                {
+                    ns3sionna::SimInitMessage::NodeInfo::WaypointModel::Waypoint* waypoint = waypoint_model->add_waypoints();
+                    ns3sionna::SimInitMessage::NodeInfo::Vector* waypointVector = waypoint->mutable_position();
+                    waypointVector->set_x(waypointPosition.x);
+                    waypointVector->set_y(waypointPosition.y);
+                    waypointVector->set_z(waypointPosition.z);
+                    waypoint->set_pause_s(pause);
+                }
+            }
             else
             {
                 ns3sionna::SimInitMessage::NodeInfo::ConstantPositionModel* constant_position_model = node_info->mutable_constant_position_model();
@@ -705,6 +811,94 @@ SionnaHelper::Start()
             }
         }
     }
+
+    // Passive scatterers (e.g. people): never TX/RX; rejected in LAH mode
+    // and require a fixed coherence time > 0 (server re-validates).
+    if (!m_passiveObjects.empty())
+    {
+        if (m_mode == MODE_P2MP_LAH)
+        {
+            NS_FATAL_ERROR("SionnaHelper: MODE_P2MP_LAH is not supported with passive objects.");
+        }
+        if (m_fixed_coherence_time_ms <= 0)
+        {
+            NS_FATAL_ERROR("SionnaHelper: fixed_coherence_time_ms must be > 0 when passive objects are configured.");
+        }
+
+        NodeContainer globalNodes = NodeContainer::GetGlobal();
+        std::set<uint32_t> radioNodeIds;
+        for (auto iter = globalNodes.Begin(); iter != globalNodes.End(); ++iter)
+        {
+            radioNodeIds.insert((*iter)->GetId());
+            for (const auto& object : m_passiveObjects)
+            {
+                if ((*iter)->GetId() == object.id)
+                {
+                    NS_FATAL_ERROR("SionnaHelper: passive object id " + std::to_string(object.id) +
+                                   " collides with radio node id.");
+                }
+            }
+        }
+        // Every attachment must reference a radio node that exists in the scenario.
+        for (const auto& object : m_passiveObjects)
+        {
+            for (const auto& attachment : object.attachments)
+            {
+                if (radioNodeIds.find(attachment.nodeId) == radioNodeIds.end())
+                {
+                    NS_FATAL_ERROR("SionnaHelper: passive object " + std::to_string(object.id) +
+                                   " attaches unknown radio node " + std::to_string(attachment.nodeId) +
+                                   " (not present in the simulation).");
+                }
+            }
+        }
+
+        for (const auto& object : m_passiveObjects)
+        {
+            ns3sionna::SimInitMessage::PassiveObject* passive = simulation_info->add_passive_objects();
+            passive->set_id(object.id);
+            passive->set_mesh_file(object.meshFile);
+            passive->set_material(object.material);
+            if (!object.animationManifest.empty())
+            {
+                passive->mutable_animation()->set_manifest_file(object.animationManifest);
+            }
+
+            ns3sionna::SimInitMessage::NodeInfo::WaypointModel* mobility = passive->mutable_mobility();
+            mobility->set_speed(object.speed);
+            for (const auto& [position, pause] : object.waypoints)
+            {
+                ns3sionna::SimInitMessage::NodeInfo::WaypointModel::Waypoint* waypoint = mobility->add_waypoints();
+                ns3sionna::SimInitMessage::NodeInfo::Vector* waypointPosition = waypoint->mutable_position();
+                waypointPosition->set_x(position.x);
+                waypointPosition->set_y(position.y);
+                waypointPosition->set_z(position.z);
+                waypoint->set_pause_s(pause);
+            }
+
+            if (object.hasOrientation)
+            {
+                ns3sionna::SimInitMessage::NodeInfo::Orientation* orientation = passive->mutable_orientation();
+                orientation->set_azimuth(object.azimuthDegrees);
+                orientation->set_elevation(object.elevationDegrees);
+                orientation->set_roll(object.rollDegrees);
+            }
+            passive->set_align_to_heading(object.alignToHeading);
+
+            for (const auto& attachment : object.attachments)
+            {
+                ns3sionna::SimInitMessage::PassiveObject::Attachment* serializedAttachment =
+                    passive->add_attachments();
+                serializedAttachment->set_node_id(attachment.nodeId);
+                ns3sionna::SimInitMessage::NodeInfo::Vector* offset = serializedAttachment->mutable_offset();
+                offset->set_x(attachment.offset.x);
+                offset->set_y(attachment.offset.y);
+                offset->set_z(attachment.offset.z);
+                serializedAttachment->set_follow_heading(attachment.followHeading);
+            }
+        }
+    }
+
     PopulateMimoConfiguration(*simulation_info);
 
     // Serialize the information message
@@ -733,6 +927,8 @@ SionnaHelper::Start()
             NS_ABORT_MSG_IF(m_passiveIrs && m_passiveIrs->has_path_mask() &&
                                 !reply_wrapper.sim_ack().passive_irs_paths_configured(),
                             "Sionna server did not confirm the requested IRS path selection");
+            NS_ABORT_MSG_IF(!m_passiveObjects.empty() && !reply_wrapper.sim_ack().passive_objects_configured(),
+                            "Sionna server did not confirm passive object support");
             if (m_passiveIrs)
             {
                 m_activeIrsCells = m_passiveIrs->phase_rad_size();

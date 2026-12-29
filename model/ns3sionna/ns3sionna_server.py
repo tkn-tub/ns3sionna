@@ -2,6 +2,7 @@ import sionna.rt  # Must run before importing Mitsuba so Sionna selects its RT b
 
 import os
 import argparse
+import json
 import numpy as np
 import time
 import GPUtil
@@ -17,6 +18,7 @@ from copy import deepcopy
 import warnings
 
 import mitsuba as mi
+import drjit as dr
 import math
 from millify import millify
 
@@ -32,10 +34,77 @@ from passive_irs import PassiveIrs, SPEED_OF_LIGHT, visible_cells
 from ns3sionna_utils import subcarrier_frequencies, compute_coherence_time, SECOND, MILLISECOND, coherence_from_velocities, \
     MAX_COHERENCE_TIME
 
-from sionna.rt import load_scene, Camera, Transmitter, Receiver, PlanarArray, PathSolver
+from sionna.rt import (load_scene, Camera, Transmitter, Receiver, PlanarArray,
+                       PathSolver, load_mesh, SceneObject, RadioMaterial,
+                       ITURadioMaterial)
+from sionna.rt.radio_materials.itu import ITU_MATERIALS_PROPERTIES
+from sionna.rt.constants import INVALID_SHAPE
 
 # import mobility models
 from mobility import *
+
+# Passive scatterers (device-free localization subproject). Passive objects
+# are non-radio meshes (e.g. a clothed person) that only reflect/scatter/absorb
+# rays; they never become TX/RX nodes. IDs >= PASSIVE_OBJECT_ID_MIN keep them
+# clearly separated from radio node IDs (helper and server enforce this).
+PASSIVE_OBJECT_ID_MIN = 1_000_000
+HUMAN_BODY_MATERIAL_NAME = "human_body"
+# Effective material parameters of a CLOTHED human at WiFi frequencies,
+# validated end-to-end against the walk-mesh RT simulation (28/28 checks,
+# see doc/device-free-localization.md and the human-mesh Sionna walk test):
+# bulk dielectric properties of the lossy-dielectric body (order of magnitude
+# from tissue data, Gabriel et al.) plus a thick, strongly diffusive textile
+# layer that suppresses specular artifacts of smooth meshes.
+HUMAN_BODY_MATERIAL_PARAMS = {
+    "relative_permittivity": 40.0,
+    "conductivity": 2.0,           # S/m
+    "thickness": 0.25,             # m, effective lossy textile/body layer
+    "scattering_coefficient": 1.0,
+    "scattering_pattern": "lambertian",
+}
+
+# Walk-animation support for passive objects (see doc/device-free-localization.md).
+# Token inside a manifest's files.frames_dir that is replaced by the zero-
+# padded frame index, e.g. "frames/frame_####.ply" -> "frames/frame_0007.ply".
+PASSIVE_ANIMATION_FRAME_TOKEN = "####"
+# Baked into every animation frame at load time: the exported mesh faces -Y
+# (Z-up, left = +X); a +90-degree rotation about z maps the forward axis -Y
+# to +X, matching the heading convention of the passive-object placement code.
+PASSIVE_ANIMATION_FORWARD_ROTATION = np.array([[0.0, -1.0, 0.0],
+                                               [1.0, 0.0, 0.0],
+                                               [0.0, 0.0, 1.0]])
+
+
+def animation_interpolated_vertices(frames, stride_m, distance_m):
+    '''
+    Interpolate the pose frames of a walk animation for a traveled distance.
+
+    The gait phase is coupled to the distance traveled along the waypoints
+    (one gait period = one stride of ``stride_m`` meters), so the feet do not
+    slip and the phase freezes during waypoint pauses. All frames share one
+    topology, so adjacent poses are linearly interpolated (sub-frame smooth).
+
+    :param frames: (N, V, 3) array of N pose frames with V vertices each
+    :param stride_m: distance [m] per gait period (one loop of frames)
+    :param distance_m: cumulative traveled distance [m] (>= 0)
+    :returns: (V, 3) interpolated vertex positions
+    '''
+    frames = np.asarray(frames, dtype=np.float64)
+    if frames.ndim != 3 or frames.shape[0] < 2:
+        raise ValueError(f"Animation frames must be a (N>=2, V, 3) array, got shape {frames.shape}")
+    if not np.isfinite(stride_m) or stride_m <= 0.0:
+        raise ValueError(f"Animation stride must be finite and > 0, got {stride_m}")
+    if not np.isfinite(distance_m) or distance_m < 0.0:
+        raise ValueError(f"Animation distance must be finite and >= 0, got {distance_m}")
+    n_frames = frames.shape[0]
+    phase = (distance_m / stride_m) * n_frames
+    phase %= n_frames  # seamless loop; Python's modulo keeps it in [0, n_frames)
+    lower_index = int(math.floor(phase)) % n_frames
+    upper_index = (lower_index + 1) % n_frames
+    weight = phase - math.floor(phase)
+    if weight == 0.0:
+        return frames[lower_index].copy()
+    return (1.0 - weight) * frames[lower_index] + weight * frames[upper_index]
 
 # Runtime-selectable ray-tracing parameter bundles. Port of the tgax-sim
 # patches 005/006 (2026-12-24). Mode 1 == the former --rt_fast bundle and
@@ -244,6 +313,11 @@ class SionnaEnv:
         self.disp_r = 10
         # storing information about every node under simulation
         self.node_info = {}
+        # passive scatterers (e.g. people): id -> {mobility, object, ...};
+        # initialized by _init_passive_objects() from the SimInitMessage
+        self.passive_objects = {}
+        self._passive_materials = {}
+        self._passive_gt_file = None
         self.passive_irs = None
         self.last_irs_update = None
         # all node which are currently placed on the scene
@@ -398,6 +472,10 @@ class SionnaEnv:
         # configure mobility models
         self._init_mobility(sim_init_msg)
 
+        # load passive scatterer meshes (e.g. people) and their server-side
+        # waypoint mobility; validates the passive-object configuration
+        self._init_passive_objects(sim_init_msg, os.path.dirname(filepath))
+
         # for mode 3 if only constant speed model supported
         if self.mode == SionnaEnv.MODE_P2MP_LAH:
             speed_arr = []
@@ -435,6 +513,13 @@ class SionnaEnv:
         elif target_kind != "point":
             raise ValueError("Passive IRS focus requires a receiver node or target point")
 
+        endpoints = {focus.tx_node}
+        if target_kind == "rx_node":
+            endpoints.add(focus.rx_node)
+        if any(attachment["node_id"] in endpoints for entry in self.passive_objects.values()
+               for attachment in entry["attachments"]):
+            raise ValueError("IRS focus on attached radio links is not supported; use an explicit phase profile")
+
         # A rejected focus must preserve the committed poses, histories and RNG.
         committed = self.node_info
         rng_state = np.random.get_state()
@@ -445,9 +530,11 @@ class SionnaEnv:
                 self._update_nodes_to_time(time_ns, node_ids)
             else:
                 for node_id in node_ids:
-                    last_update = self.node_info[node_id].last_update
-                    if last_update < time_ns:
-                        self._walk(node_id, time_ns - last_update, start_time=last_update)
+                    node = self.node_info[node_id]
+                    if isinstance(node, WaypointMobility):
+                        node.update_to_time(time_ns)
+                    elif node.last_update < time_ns:
+                        self._walk(node_id, time_ns - node.last_update, start_time=node.last_update)
             tx = self.node_info[focus.tx_node].pos
             if target_kind == "rx_node":
                 target = self.node_info[focus.rx_node].pos
@@ -545,11 +632,20 @@ class SionnaEnv:
         if not self.absolute_time_mobility:
             dt = target_time - self.sim_time
             for node_id in node_ids:
-                self._walk(node_id, dt)
+                node = self.node_info[node_id]
+                if isinstance(node, WaypointMobility):
+                    # Analytic and monotonic: advance directly to the target
+                    # time (no equidistant stepping, no wall reflection).
+                    node.update_to_time(target_time)
+                else:
+                    self._walk(node_id, dt)
             return
 
         for node_id in node_ids:
             node = self.node_info[node_id]
+            if isinstance(node, WaypointMobility):
+                node.update_to_time(target_time)
+                continue
             while node.last_update < target_time:
                 next_tick = ((node.last_update // self.equidistant_walk_steps) + 1) * self.equidistant_walk_steps
                 step_end = min(target_time, next_tick)
@@ -1157,6 +1253,14 @@ class SionnaEnv:
         # update time
         self.sim_time = req_sim_time
 
+        # advance passive scatterers (e.g. people) and update their scene
+        # transforms before the ray trace; full recompute per request by design
+        self._place_passive_objects(req_sim_time)
+
+        # co-move radio nodes attached to a passive object (e.g. a smartphone
+        # held by the walking person) with their parent, before TX/RX placement
+        self._place_attached_nodes(req_sim_time)
+
         # place TX and RX
         rx_nodes = nodes_to_update
         rx_nodes.remove(tx_node)
@@ -1281,6 +1385,442 @@ class SionnaEnv:
                                                                   history_limit=self.mobility_history_limit)
 
 
+            elif (node_info.HasField("waypoint_model")):
+                # Radio node with a predefined polyline path (Option C): the
+                # server simulates the motion analytically and deterministically
+                # (constant speed + waypoint pauses), the same WaypointMobility
+                # used by passive objects. The first waypoint is the start
+                # position; after the last waypoint the node stays put.
+                waypoint_model = node_info.waypoint_model
+                mobility_waypoints = [((w.position.x, w.position.y, w.position.z), w.pause_s)
+                                      for w in waypoint_model.waypoints]
+                try:
+                    mobility = WaypointMobility(node_info.id, mobility_waypoints,
+                                                waypoint_model.speed,
+                                                history_limit=self.mobility_history_limit)
+                except ValueError as error:
+                    raise ValueError(f"Node {node_info.id}: {error}") from error
+                self.node_info[node_info.id] = mobility
+
+
+    def _resolve_passive_material(self, name):
+        '''
+        Resolve a passive object's radio material by name. One instance per
+        name is reused across objects (Scene.add skips identical names).
+        '''
+        name = (name or "").strip() or HUMAN_BODY_MATERIAL_NAME
+        if name in self._passive_materials:
+            return self._passive_materials[name]
+        if name == HUMAN_BODY_MATERIAL_NAME:
+            material = RadioMaterial(name=name, **HUMAN_BODY_MATERIAL_PARAMS)
+        elif name in ITU_MATERIALS_PROPERTIES:
+            material = ITURadioMaterial(name=name, itu_type=name)
+        else:
+            raise ValueError(f"Unsupported passive object material '{name}'; "
+                             f"use '{HUMAN_BODY_MATERIAL_NAME}' or an ITU material type")
+        self._passive_materials[name] = material
+        return material
+
+
+    @staticmethod
+    def _passive_orientation_rad(passive_msg):
+        '''Explicit passive-object orientation (degrees) -> Sionna Euler [rad].
+
+        Same convention and range validation as resolve_node_orientation();
+        returns None when no orientation is set (heading-following or the
+        mesh's exported orientation apply).
+        '''
+        if not passive_msg.HasField("orientation"):
+            return None
+        orientation = passive_msg.orientation
+        angles_degrees = np.asarray([orientation.azimuth, orientation.elevation, orientation.roll],
+                                    dtype=float)
+        if not np.all(np.isfinite(angles_degrees)):
+            raise ValueError(f"Passive object {passive_msg.id} orientation must be finite")
+        if not (-180.0 <= angles_degrees[0] <= 180.0
+                and -90.0 <= angles_degrees[1] <= 90.0
+                and -180.0 <= angles_degrees[2] <= 180.0):
+            raise ValueError(f"Passive object {passive_msg.id} orientation is outside the supported degree range")
+        return np.deg2rad(angles_degrees).tolist()
+
+
+    def _load_passive_animation(self, manifest_path, object_id):
+        '''
+        Load a walk-animation manifest and all of its pose frames.
+
+        The manifest (JSON) describes a seamless loop of single-mesh pose
+        frames that share one topology; frame paths come from
+        ``files.frames_dir`` with the "####" frame-index token and are
+        resolved relative to the manifest's directory. Every frame is baked
+        with the +90-degree z-rotation of PASSIVE_ANIMATION_FORWARD_ROTATION
+        (exported forward axis -Y becomes +X) and all frames are normalized by
+        one constant AABB-center offset, so the gait's bobbing/sway is
+        preserved while the object's AABB center can follow the waypoints.
+
+        :returns: dict with "frames" (N, V, 3) float64, "stride_m",
+                  "first_frame" (path of the first pose frame) and
+                  "n_frames"
+        '''
+        if not os.path.isfile(manifest_path):
+            raise ValueError(f"Passive object {object_id}: animation manifest not found: {manifest_path}")
+        try:
+            with open(manifest_path) as handle:
+                manifest = json.load(handle)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ValueError(f"Passive object {object_id}: animation manifest is not valid JSON: {manifest_path}") from error
+
+        required_keys = ("frames", "frame_start", "frame_end", "stride_per_loop_m", "files")
+        missing = [key for key in required_keys if key not in manifest]
+        if missing:
+            raise ValueError(f"Passive object {object_id}: animation manifest {manifest_path} lacks required keys: "
+                             f"{', '.join(missing)}")
+        frames_dir = manifest["files"].get("frames_dir", "")
+        if PASSIVE_ANIMATION_FRAME_TOKEN not in frames_dir:
+            raise ValueError(f"Passive object {object_id}: animation manifest files.frames_dir must contain the "
+                             f"'{PASSIVE_ANIMATION_FRAME_TOKEN}' frame token, got '{frames_dir}'")
+        digits = frames_dir.count(PASSIVE_ANIMATION_FRAME_TOKEN[-1])
+        frame_start = int(manifest["frame_start"])
+        frame_end = int(manifest["frame_end"])
+        if frame_end < frame_start:
+            raise ValueError(f"Passive object {object_id}: animation frame_end ({frame_end}) is before "
+                             f"frame_start ({frame_start})")
+        stride = float(manifest["stride_per_loop_m"])
+        if not np.isfinite(stride) or stride <= 0.0:
+            raise ValueError(f"Passive object {object_id}: animation stride_per_loop_m must be finite and > 0, got {stride}")
+
+        manifest_dir = os.path.dirname(os.path.abspath(manifest_path))
+        frame_paths = []
+        for index in range(frame_start, frame_end + 1):
+            name = frames_dir.replace(PASSIVE_ANIMATION_FRAME_TOKEN, f"{index:0{digits}d}")
+            path = name if os.path.isabs(name) else os.path.join(manifest_dir, name)
+            if not os.path.isfile(path):
+                raise ValueError(f"Passive object {object_id}: animation frame not found: {path}")
+            frame_paths.append(path)
+
+        # Load all frames (read-only; no scene access) and verify the shared
+        # topology that linear vertex morphing requires.
+        frames = []
+        reference_faces = None
+        n_vertices = None
+        expected_vertices = manifest.get("verts_per_frame")
+        for path in frame_paths:
+            mesh = load_mesh(path)
+            mesh_params = mi.traverse(mesh)
+            vertices = np.asarray(dr.unravel(mi.Point3f, mesh_params["vertex_positions"]),
+                                  dtype=np.float64).reshape(3, -1).T
+            faces = np.asarray(mesh_params["faces"])
+            if reference_faces is None:
+                reference_faces = faces
+                n_vertices = vertices.shape[0]
+                if expected_vertices is not None and n_vertices != int(expected_vertices):
+                    raise ValueError(f"Passive object {object_id}: animation frame {path} has {n_vertices} vertices, "
+                                     f"manifest declares {expected_vertices}")
+            elif vertices.shape != (n_vertices, 3) or not np.array_equal(faces, reference_faces):
+                raise ValueError(f"Passive object {object_id}: animation frame topology differs from the first frame: {path}")
+            frames.append(vertices)
+
+        frames = np.stack(frames)  # (N, V, 3)
+        # Bake the forward-axis rotation into every frame ...
+        frames = frames @ PASSIVE_ANIMATION_FORWARD_ROTATION.T
+        # ... and normalize by one constant AABB-center offset (the mean over
+        # frames), preserving the per-frame bobbing/sway.
+        centers = 0.5 * (frames.min(axis=1) + frames.max(axis=1))  # (N, 3)
+        frames = frames - centers.mean(axis=0)
+        return {
+            "frames": frames,
+            "stride_m": stride,
+            "first_frame": frame_paths[0],
+            "n_frames": len(frame_paths),
+        }
+
+
+    def _init_passive_objects(self, sim_init_msg, scene_dir):
+        '''
+        Load passive scatterer meshes into the scene and initialize their
+        server-side waypoint mobility (Option A: ns-3 sends the model
+        parameters once at Start(); positions are updated per CSI request).
+
+        Waypoint positions refer to the mesh's axis-aligned bounding-box
+        center. The ground-truth CSV (time, ID, position, velocity) is
+        written to NS3SIONNA_PASSIVE_GT_CSV (default: passive_ground_truth.csv
+        in the server's working directory), one row per object per request.
+        '''
+        self.passive_objects = {}
+        self._passive_materials = {}
+        if self._passive_gt_file is not None:
+            self._passive_gt_file.close()
+            self._passive_gt_file = None
+
+        passive_msgs = list(sim_init_msg.passive_objects)
+        if not passive_msgs:
+            return
+
+        if self.mode == SionnaEnv.MODE_P2MP_LAH:
+            raise ValueError("MODE_P2MP_LAH is not supported with passive objects")
+        if sim_init_msg.fixed_coherence_time_ms <= 0:
+            raise ValueError("fixed_coherence_time_ms must be > 0 when passive objects are configured")
+
+        node_ids = set(self.node_info.keys())
+        seen_ids = set()
+        attached_node_ids = set()  # a radio node may be attached to at most one passive object
+        prepared = []
+        # Pass 1: validate everything without touching the scene, so a bad
+        # configuration never leaves partially added passive objects behind.
+        for passive_msg in passive_msgs:
+            if passive_msg.id < PASSIVE_OBJECT_ID_MIN:
+                raise ValueError(f"Passive object id {passive_msg.id} must be >= {PASSIVE_OBJECT_ID_MIN}")
+            if passive_msg.id in node_ids or passive_msg.id in seen_ids:
+                raise ValueError(f"Passive object id {passive_msg.id} collides with a radio node or another passive object")
+            # Static mesh XOR walk animation.
+            has_animation = passive_msg.HasField("animation")
+            if has_animation and passive_msg.mesh_file:
+                raise ValueError(f"Passive object {passive_msg.id}: mesh_file must be empty when animation is set")
+            if not has_animation and not passive_msg.mesh_file:
+                raise ValueError(f"Passive object {passive_msg.id} requires a mesh_file or an animation")
+            if has_animation and passive_msg.HasField("orientation"):
+                raise ValueError(f"Passive object {passive_msg.id}: explicit orientation is not supported for "
+                                 f"animated meshes (use align_to_heading)")
+            animation = None
+            if has_animation:
+                manifest_path = passive_msg.animation.manifest_file
+                if not os.path.isabs(manifest_path):
+                    manifest_path = os.path.join(scene_dir, manifest_path)
+                # Read-only frame loading; fails before any scene mutation.
+                animation = self._load_passive_animation(manifest_path, passive_msg.id)
+                mesh_path = animation["first_frame"]
+            else:
+                mesh_path = os.path.join(scene_dir, passive_msg.mesh_file)
+                if not os.path.isfile(mesh_path):
+                    raise ValueError(f"Passive object mesh not found: {mesh_path}")
+
+            mobility_waypoints = [((w.position.x, w.position.y, w.position.z), w.pause_s)
+                                  for w in passive_msg.mobility.waypoints]
+            try:
+                mobility = WaypointMobility(passive_msg.id, mobility_waypoints,
+                                            passive_msg.mobility.speed,
+                                            history_limit=self.mobility_history_limit)
+            except ValueError as error:
+                raise ValueError(f"Passive object {passive_msg.id}: {error}") from error
+
+            material = self._resolve_passive_material(passive_msg.material)
+            orientation = self._passive_orientation_rad(passive_msg)
+
+            # Resolve and validate the radio nodes attached to this object.
+            # An attachment co-moves its node with the parent: before every
+            # CSI request the server places the node at parent_pos +
+            # R_z(heading)*offset (see _place_attached_nodes), overriding the
+            # node's own mobility.
+            attachments = []
+            for attachment_msg in passive_msg.attachments:
+                attached_id = attachment_msg.node_id
+                if attached_id not in node_ids:
+                    raise ValueError(f"Passive object {passive_msg.id}: attachment references unknown "
+                                     f"radio node {attached_id}")
+                if attached_id in attached_node_ids:
+                    raise ValueError(f"Passive object {passive_msg.id}: radio node {attached_id} is "
+                                     f"attached to more than one passive object")
+                offset = np.array([attachment_msg.offset.x, attachment_msg.offset.y,
+                                   attachment_msg.offset.z], dtype=float)
+                if not np.all(np.isfinite(offset)):
+                    raise ValueError(f"Passive object {passive_msg.id}: attachment offset must be finite")
+                attached_node_ids.add(attached_id)
+                attachments.append({"node_id": attached_id,
+                                    "offset": offset,
+                                    "follow_heading": bool(attachment_msg.follow_heading)})
+
+            seen_ids.add(passive_msg.id)
+            prepared.append((passive_msg, mesh_path, mobility, material, orientation,
+                             mobility_waypoints, animation, attachments))
+
+        # Pass 2: load the meshes and add the scene objects.
+        for (passive_msg, mesh_path, mobility, material, orientation, mobility_waypoints,
+             animation, attachments) in prepared:
+            mesh = load_mesh(mesh_path)
+            obj = SceneObject(mi_mesh=mesh, name=f"passive-{passive_msg.id}",
+                              radio_material=material,
+                              position=mi.Point3f(float(mobility.pos[0]),
+                                                  float(mobility.pos[1]),
+                                                  float(mobility.pos[2])))
+            self.scene.add(obj)
+            self.passive_objects[passive_msg.id] = {
+                "mobility": mobility,
+                "object": obj,
+                "explicit_orientation": orientation,
+                "align_to_heading": passive_msg.align_to_heading,
+                "animation": animation,
+                "attachments": attachments,
+                # Travel heading retained while the parent is stationary; the
+                # attached nodes' offsets rotate with it (body-mounted).
+                "last_heading": None,
+            }
+            if attachments:
+                attached_ids = ", ".join(str(a["node_id"]) for a in attachments)
+                print(f"[passive] object {passive_msg.id}: attaches radio node(s) {attached_ids}", flush=True)
+            if animation is not None:
+                print(f"[passive] object {passive_msg.id}: animated walk mesh={mesh_path} "
+                      f"({animation['n_frames']} frames, stride={animation['stride_m']} m), "
+                      f"material={passive_msg.material or HUMAN_BODY_MATERIAL_NAME}, "
+                      f"waypoints={len(mobility_waypoints)}, speed={passive_msg.mobility.speed} m/s, "
+                      f"align_to_heading={passive_msg.align_to_heading}", flush=True)
+            else:
+                print(f"[passive] object {passive_msg.id}: mesh={mesh_path}, "
+                      f"material={passive_msg.material or HUMAN_BODY_MATERIAL_NAME}, "
+                      f"waypoints={len(mobility_waypoints)}, speed={passive_msg.mobility.speed} m/s, "
+                      f"align_to_heading={passive_msg.align_to_heading}", flush=True)
+
+        gt_path = os.environ.get("NS3SIONNA_PASSIVE_GT_CSV", "passive_ground_truth.csv")
+        # Line buffering keeps the ground truth crash-safe; the row count
+        # (requests x objects) is small.
+        self._passive_gt_file = open(gt_path, "w", buffering=1)
+        self._passive_gt_file.write("time_ns,id,x,y,z,vx,vy,vz\n")
+
+
+    def _place_passive_objects(self, req_sim_time):
+        '''
+        Advance all passive objects to req_sim_time [ns], update their scene
+        transforms (position/velocity/orientation, or absolute walk-pose
+        vertices for animated meshes) and append the ground-truth row.
+        Called before the PathSolver run of every CSI request.
+        '''
+        if not self.passive_objects:
+            return
+
+        for passive_id, entry in self.passive_objects.items():
+            mobility = entry["mobility"]
+            mobility.update_to_time(req_sim_time)
+            pos = mobility.pos
+            velo = mobility.velocity
+
+            obj = entry["object"]
+            animation = entry.get("animation")
+            speed = float(np.linalg.norm(velo))
+            if animation is None:
+                obj.position = mi.Point3f(float(pos[0]), float(pos[1]), float(pos[2]))
+            else:
+                # Animated walk: the gait phase follows the distance traveled
+                # along the waypoints (feet do not slip; frozen during pauses).
+                # Adjacent pose frames are interpolated (shared topology) and
+                # written as ABSOLUTE world vertices through the same
+                # mi_scene_params path that Sionna's position/orientation
+                # setters use -- no mesh reload, no double-applied root motion
+                # (the exported frames are in-place "treadmill" poses).
+                distance = mobility.get_distance_traveled(req_sim_time)
+                vertices = animation_interpolated_vertices(animation["frames"],
+                                                           animation["stride_m"],
+                                                           distance)
+                if entry["align_to_heading"] and speed > self.MOBILITY_EPS:
+                    # Heading about z aligns the mesh forward axis (+x after
+                    # the baked load-time rotation) with the travel direction.
+                    heading = math.atan2(float(velo[1]), float(velo[0]))
+                    cosine = math.cos(heading)
+                    sine = math.sin(heading)
+                    rotated = np.empty_like(vertices)
+                    rotated[:, 0] = cosine * vertices[:, 0] - sine * vertices[:, 1]
+                    rotated[:, 1] = sine * vertices[:, 0] + cosine * vertices[:, 1]
+                    rotated[:, 2] = vertices[:, 2]
+                    vertices = rotated
+                # The frames are normalized by a constant AABB-center offset,
+                # so translating by the waypoint position keeps the mesh's
+                # AABB center on the path while preserving bobbing/sway.
+                vertices = vertices + pos
+                params = self.scene.mi_scene_params
+                params[obj.mi_mesh.id() + ".vertex_positions"] = dr.ravel(
+                    mi.Point3f(np.ascontiguousarray(vertices.T.astype(np.float32))))
+                params.update()
+                self.scene.scene_geometry_updated()
+
+            obj.velocity = mi.Vector3f(float(velo[0]), float(velo[1]), float(velo[2]))
+
+            if animation is None:
+                if entry["explicit_orientation"] is not None:
+                    obj.orientation = mi.Point3f(*entry["explicit_orientation"])
+                elif entry["align_to_heading"] and speed > self.MOBILITY_EPS:
+                    # Sionna Euler angles (alpha, beta, gamma) rotate about
+                    # (z, y, x); with the mesh forward axis = +x, the heading
+                    # about z aligns the mesh with the travel direction.
+                    heading = math.atan2(float(velo[1]), float(velo[0]))
+                    obj.orientation = mi.Point3f(heading, 0.0, 0.0)
+
+            if self._passive_gt_file is not None:
+                self._passive_gt_file.write(
+                    f"{req_sim_time},{passive_id},"
+                    f"{pos[0]:.6f},{pos[1]:.6f},{pos[2]:.6f},"
+                    f"{velo[0]:.6f},{velo[1]:.6f},{velo[2]:.6f}\n")
+
+
+    def _place_attached_nodes(self, req_sim_time):
+        '''
+        Place every radio node attached to a passive object at
+            parent_pos + R_z(heading) * offset
+        for req_sim_time [ns], overriding the node's own mobility. Called
+        right after _place_passive_objects, so the parent's waypoint mobility
+        is already advanced to req_sim_time.
+
+        The heading is the parent's travel direction (atan2 of its velocity)
+        while it moves; while the parent is stationary (waypoint pause or after
+        the final arrival) the last travel heading is retained. A body-mounted
+        attachment (follow_heading) rotates its offset with the heading
+        (offset frame: forward = +x, left = +y, up = +z); a fixed attachment
+        keeps a constant world offset. The attached node's velocity is set to
+        the parent's translational velocity (rotational Doppler at waypoint
+        corners is not modeled).
+        '''
+        if not self.passive_objects:
+            return
+
+        for passive_id, entry in self.passive_objects.items():
+            attachments = entry.get("attachments")
+            if not attachments:
+                continue
+
+            mobility = entry["mobility"]
+            parent_pos = mobility.pos
+            parent_velo = mobility.velocity
+            speed = float(np.linalg.norm(parent_velo))
+
+            # Travel heading while moving; retain the last one when stationary.
+            if speed > self.MOBILITY_EPS:
+                heading = math.atan2(float(parent_velo[1]), float(parent_velo[0]))
+                entry["last_heading"] = heading
+            else:
+                heading = entry.get("last_heading")
+                if heading is None:
+                    heading = 0.0
+
+            cosine = math.cos(heading)
+            sine = math.sin(heading)
+            for attachment in attachments:
+                node_id = attachment["node_id"]
+                offset = attachment["offset"]
+                if attachment["follow_heading"]:
+                    # Rotate the body-mounted offset with the travel heading.
+                    world_offset = np.array([cosine * offset[0] - sine * offset[1],
+                                             sine * offset[0] + cosine * offset[1],
+                                             offset[2]])
+                else:
+                    world_offset = offset
+                node = self.node_info[node_id]
+                # update_pos requires a non-decreasing time; the node was
+                # already advanced (or has constant-position mobility), so
+                # req_sim_time >= its last_update holds.
+                node_pos = parent_pos + world_offset
+                node.update_pos(int(req_sim_time), node_pos, parent_velo, False)
+                # Ground-truth row for the attached node, keyed by its radio
+                # node id (< PASSIVE_OBJECT_ID_MIN, vs. >= for passive meshes).
+                # The server also feeds the co-moving position back into the
+                # ns-3 mobility model with each CSI response, but that feedback
+                # is position-only (no velocity) and tied to channel
+                # computations; this row is the authoritative co-moving
+                # trajectory (position AND velocity, written per CSI request)
+                # for offline analysis (e.g. a smartphone held by a walking
+                # person), so nothing needs re-deriving offline.
+                if self._passive_gt_file is not None:
+                    self._passive_gt_file.write(
+                        f"{req_sim_time},{node_id},"
+                        f"{node_pos[0]:.6f},{node_pos[1]:.6f},{node_pos[2]:.6f},"
+                        f"{parent_velo[0]:.6f},{parent_velo[1]:.6f},{parent_velo[2]:.6f}\n")
+
+
     def run(self, bind="tcp://*:5555"):
         '''
         Handles communication with the ns3 simulator using ZMQ socket
@@ -1320,6 +1860,8 @@ class SionnaEnv:
                     resp_msg.sim_ack.passive_irs_configured = True
                     resp_msg.sim_ack.passive_irs_paths_configured = (
                         ns3_msg.sim_init_msg.passive_irs.HasField("path_mask"))
+                if successful and ns3_msg.sim_init_msg.passive_objects:
+                    resp_msg.sim_ack.passive_objects_configured = True
                 resp_msg.sim_ack.SetInParent()
 
                 if successful:
@@ -1364,11 +1906,17 @@ class SionnaEnv:
             socket.send(resp_msg.SerializeToString())
 
         socket.close()
+        if self._passive_gt_file is not None:
+            self._passive_gt_file.close()
+            self._passive_gt_file = None
         print("Computed no. CSI samples: %d" % total_num_csi_samples)
         print("Sionna server socket closed.")
 
 
     def release(self):
+        if self._passive_gt_file is not None:
+            self._passive_gt_file.close()
+            self._passive_gt_file = None
         # delete / release the scene before loading a new one
         del self.scene
         gc.collect()  # force garbage collection

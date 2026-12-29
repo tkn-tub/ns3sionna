@@ -92,6 +92,13 @@ paths, runtime control and CSI export. Start with the
 [static SISO comparison](examples/example-ris-simple.sh), then try the
 [moving 2×2 link with wall reflections and look-ahead](examples/example-ris-advanced.sh).
 
+### Simulate moving passive objects
+
+The [passive-object reference](doc/passive-objects.md) describes waypoint
+mobility, animated meshes and attached radio nodes. The
+[attached-phone example](examples/example-sionna-micro-doppler-attached-phone.sh)
+records CSI and plots a micro-Doppler spectrogram.
+
 ### Share a server across ns-3 processes
 
 The experimental ROUTER entry point gives each connected client its
