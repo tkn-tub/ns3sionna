@@ -5498,6 +5498,61 @@ class CacheSnapshotProviderTest : public TestCase
     }
 };
 
+class PeriodicChannelCaptureTest : public TestCase
+{
+  public:
+    PeriodicChannelCaptureTest()
+        : TestCase("periodic CSI gets one fresh P2MP batch per 1 ms epoch")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const auto ap = MakeCacheRadio();
+        std::array<Ptr<SionnaMobilityModel>, 5> stations;
+        for (auto& station : stations)
+        {
+            station = MakeCacheRadio();
+        }
+        const auto interval = MilliSeconds(1);
+        const auto replyAt = [&](Time time) {
+            ns3sionna::Wrapper reply;
+            for (const auto& station : stations)
+            {
+                AddCacheState(reply, ap, station, time.GetNanoSeconds(),
+                              (time + interval).GetNanoSeconds(), 42);
+            }
+            return reply.SerializeAsString();
+        };
+        CachePeer peer({replyAt(Seconds(0)), replyAt(interval)});
+        SionnaHelper helper("periodic-capture", peer.endpoint);
+        helper.m_zmq_socket.set(zmq::sockopt::linger, 0);
+        helper.m_zmq_socket.set(zmq::sockopt::rcvtimeo, 3000);
+        auto cache = CreateObject<SionnaPropagationCache>();
+        cache->SetSionnaHelper(helper);
+
+        const auto capture = [&]() {
+            for (const auto& station : stations)
+            {
+                const auto sample = cache->GetPropagationChannelSample(ap, station, true);
+                NS_TEST_ASSERT_MSG_EQ(sample.timestamp, Simulator::Now(), "Expected this epoch's CSI");
+            }
+        };
+        capture();
+        Simulator::Schedule(interval, [&]() {
+            const auto cached = cache->GetPropagationChannelSample(ap, stations.front());
+            NS_TEST_ASSERT_MSG_EQ(cached.timestamp, Seconds(0), "The previous CSI is still valid at the boundary");
+            capture();
+        });
+        Simulator::Run();
+        const auto requests = peer.Finish();
+        NS_TEST_ASSERT_MSG_EQ(requests.size(), 2, "All five channels must share one request per epoch");
+        NS_TEST_ASSERT_MSG_EQ(requests.at(1).time(), interval.GetNanoSeconds(), "Wrong request time");
+        Simulator::Destroy();
+    }
+};
+
 class ReciprocalCacheTest : public TestCase
 {
   public:
@@ -6380,6 +6435,7 @@ class SionnaTestSuite : public TestSuite
         AddTestCase(new CacheSnapshotProviderTest, TestCase::QUICK);
         AddTestCase(new ReciprocalCacheTest(true), TestCase::QUICK);
         AddTestCase(new ReciprocalCacheTest(false), TestCase::QUICK);
+        AddTestCase(new PeriodicChannelCaptureTest(), TestCase::QUICK);
         AddTestCase(new ReciprocalCombiningTest, TestCase::QUICK);
         AddTestCase(new CacheGetterOwnershipTest, TestCase::QUICK);
         AddTestCase(new CacheBudgetTest, TestCase::QUICK);

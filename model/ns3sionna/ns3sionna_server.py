@@ -1,6 +1,7 @@
 import sionna.rt  # Must run before importing Mitsuba so Sionna selects its RT backend.
 
 import os
+import fcntl
 import argparse
 import json
 import numpy as np
@@ -266,7 +267,8 @@ class SionnaEnv:
                  rt_max_parallel_links=256, est_csi=True, VERBOSE=True,
                  CHECKS_ENABLED=True, equidistant_walk_steps=0,
                  mobility_bbox_margin=1.0, mobility_bbox_enabled=False, resource_limits=None,
-                 mobility_history_limit=1024, rt_mode=None):
+                 mobility_history_limit=1024, rt_mode=None, rt_samples_per_src=None,
+                 rt_max_depth=None):
         if type(mobility_history_limit) is not int or mobility_history_limit < 0:
             raise ValueError("mobility_history_limit must be a nonnegative integer")
         self.mobility_history_limit = mobility_history_limit
@@ -285,6 +287,10 @@ class SionnaEnv:
         # if/else above, so this refactor is behaviour-preserving.
         self.rt_mode = int(rt_mode) if rt_mode is not None else (1 if rt_fast else 2)
         self._apply_rt_preset(self.rt_mode)
+        if rt_samples_per_src is not None:
+            self.rt_samples_per_src = rt_samples_per_src
+        if rt_max_depth is not None:
+            self.rt_max_depth = rt_max_depth
 
         # default mode
         self.default_mode = default_mode
@@ -318,6 +324,7 @@ class SionnaEnv:
         self.passive_objects = {}
         self._passive_materials = {}
         self._passive_gt_file = None
+        self.resume_passive_ground_truth = False
         self.passive_irs = None
         self.last_irs_update = None
         # all node which are currently placed on the scene
@@ -1669,11 +1676,42 @@ class SionnaEnv:
                       f"align_to_heading={passive_msg.align_to_heading}", flush=True)
 
         gt_path = os.environ.get("NS3SIONNA_PASSIVE_GT_CSV", "passive_ground_truth.csv")
-        # Line buffering keeps the ground truth crash-safe; the row count
-        # (requests x objects) is small.
-        self._passive_gt_file = open(gt_path, "w", buffering=1)
-        self._passive_gt_file.write("time_ns,id,x,y,z,vx,vy,vz\n")
+        resume = getattr(self, "resume_passive_ground_truth", False)
+        # Lock before truncating so another session cannot clobber this trace.
+        gt_file = open(gt_path, "r+" if resume else "a+", buffering=1, encoding="ascii")
+        try:
+            fcntl.flock(gt_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not resume:
+                gt_file.seek(0)
+                gt_file.truncate()
+                gt_file.write("time_ns,id,x,y,z,vx,vy,vz\n")
+        except OSError as error:
+            gt_file.close()
+            raise ValueError(f"Cannot open passive ground truth for this session: {gt_path}") from error
+        self._passive_gt_file = gt_file
 
+    def passive_object_checkpoint(self):
+        """Keep dynamic poses and the acknowledged GT length, without serializing meshes."""
+        self._passive_gt_file.flush()
+        self._passive_gt_file.seek(0, os.SEEK_END)
+        return (self._passive_gt_file.tell(),
+                {key: (entry["mobility"], entry["last_heading"])
+                 for key, entry in self.passive_objects.items()})
+
+    def restore_passive_object_checkpoint(self, state):
+        """Restore the committed poses and discard GT from the interrupted request."""
+        offset, objects = state
+        if objects.keys() != self.passive_objects.keys():
+            raise ValueError("Passive object checkpoint does not match the scene")
+        self._passive_gt_file.seek(0, os.SEEK_END)
+        if self._passive_gt_file.tell() < offset:
+            raise ValueError("Passive ground-truth file is shorter than its checkpoint")
+        self._passive_gt_file.seek(offset)
+        self._passive_gt_file.truncate()
+        for key, (mobility, heading) in objects.items():
+            entry = self.passive_objects[key]
+            entry["mobility"] = mobility
+            entry["last_heading"] = heading
 
     def _place_passive_objects(self, req_sim_time):
         '''
@@ -1685,6 +1723,7 @@ class SionnaEnv:
         if not self.passive_objects:
             return
 
+        animated_vertices = []
         for passive_id, entry in self.passive_objects.items():
             mobility = entry["mobility"]
             mobility.update_to_time(req_sim_time)
@@ -1693,7 +1732,9 @@ class SionnaEnv:
 
             obj = entry["object"]
             animation = entry.get("animation")
-            speed = float(np.linalg.norm(velo))
+            if np.linalg.norm(velo) > self.MOBILITY_EPS:
+                entry["last_heading"] = math.atan2(float(velo[1]), float(velo[0]))
+            heading = entry["last_heading"]
             if animation is None:
                 obj.position = mi.Point3f(float(pos[0]), float(pos[1]), float(pos[2]))
             else:
@@ -1708,10 +1749,9 @@ class SionnaEnv:
                 vertices = animation_interpolated_vertices(animation["frames"],
                                                            animation["stride_m"],
                                                            distance)
-                if entry["align_to_heading"] and speed > self.MOBILITY_EPS:
+                if entry["align_to_heading"] and heading is not None:
                     # Heading about z aligns the mesh forward axis (+x after
                     # the baked load-time rotation) with the travel direction.
-                    heading = math.atan2(float(velo[1]), float(velo[0]))
                     cosine = math.cos(heading)
                     sine = math.sin(heading)
                     rotated = np.empty_like(vertices)
@@ -1723,22 +1763,19 @@ class SionnaEnv:
                 # so translating by the waypoint position keeps the mesh's
                 # AABB center on the path while preserving bobbing/sway.
                 vertices = vertices + pos
-                params = self.scene.mi_scene_params
-                params[obj.mi_mesh.id() + ".vertex_positions"] = dr.ravel(
-                    mi.Point3f(np.ascontiguousarray(vertices.T.astype(np.float32))))
-                params.update()
-                self.scene.scene_geometry_updated()
+                animated_vertices.append((obj.mi_mesh.id() + ".vertex_positions",
+                                          dr.ravel(mi.Point3f(
+                                              np.ascontiguousarray(vertices.T, dtype=np.float32)))))
 
             obj.velocity = mi.Vector3f(float(velo[0]), float(velo[1]), float(velo[2]))
 
             if animation is None:
                 if entry["explicit_orientation"] is not None:
                     obj.orientation = mi.Point3f(*entry["explicit_orientation"])
-                elif entry["align_to_heading"] and speed > self.MOBILITY_EPS:
+                elif entry["align_to_heading"] and heading is not None:
                     # Sionna Euler angles (alpha, beta, gamma) rotate about
                     # (z, y, x); with the mesh forward axis = +x, the heading
                     # about z aligns the mesh with the travel direction.
-                    heading = math.atan2(float(velo[1]), float(velo[0]))
                     obj.orientation = mi.Point3f(heading, 0.0, 0.0)
 
             if self._passive_gt_file is not None:
@@ -1746,6 +1783,15 @@ class SionnaEnv:
                     f"{req_sim_time},{passive_id},"
                     f"{pos[0]:.6f},{pos[1]:.6f},{pos[2]:.6f},"
                     f"{velo[0]:.6f},{velo[1]:.6f},{velo[2]:.6f}\n")
+
+        if animated_vertices:
+            # Commit the poses together so the scene acceleration structure is
+            # updated once for the crowd rather than once per animated person.
+            params = self.scene.mi_scene_params
+            for key, vertices in animated_vertices:
+                params[key] = vertices
+            params.update()
+            self.scene.scene_geometry_updated()
 
 
     def _place_attached_nodes(self, req_sim_time):

@@ -45,10 +45,15 @@ def _serve(connection, factory):
                         raise TypeError("Worker control response must be bytes")
                     connection.send((True, response))
                     continue
-                response = session(request[1:])
+                handler = session
+                if request[:1] == b"\x03":
+                    handler = getattr(session, "replay_checkpoint_input", session)
+                response = handler(request[1:])
                 if not isinstance(response, (bytes, CheckpointReply)):
                     raise TypeError("Worker response must be bytes")
                 connection.send((True, response))
+        except WorkerUnavailable as error:
+            connection.send((False, error))
         except (EOFError, BrokenPipeError):
             return
         except Exception as error:
@@ -86,6 +91,8 @@ class ReplayWorker:
         except (EOFError, OSError) as error:
             raise WorkerUnavailable("RT worker exited") from error
         if not success:
+            if isinstance(result, WorkerUnavailable):
+                raise result
             raise RuntimeError(f"RT worker rejected request: {result}")
         return result
 
@@ -112,7 +119,8 @@ class ReplayWorker:
         """Send one prefixed wire message and await the reply.
 
         ``wire`` carries the dispatch prefix that ``_serve`` branches on:
-        ``\\x00`` operation, ``\\x01`` checkpoint restore, ``\\x02`` control.
+        ``\\x00`` operation, ``\\x01`` restore checkpoint, ``\\x02`` control,
+        ``\\x03`` replay before restoring a checkpoint.
         """
         try:
             self._connection.send_bytes(wire)
@@ -130,6 +138,9 @@ class ReplayWorker:
         state cannot clobber the replayed RT preset.
         """
         for committed in self._journal:
+            if self._checkpoint is not None and committed[:1] == b"\x00":
+                # Stateful workers can reopen external outputs without truncating them.
+                committed = b"\x03" + committed[1:]
             self._exchange(committed)
         if self._checkpoint is not None:
             self._exchange(b"\x01" + self._checkpoint)

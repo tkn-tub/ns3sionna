@@ -252,10 +252,12 @@ SionnaPropagationCache::GetPropagationChannelMatrix(Ptr<const MobilityModel> a,
 
 SionnaChannelSample
 SionnaPropagationCache::GetPropagationChannelSample(Ptr<const MobilityModel> a,
-                                                    Ptr<const MobilityModel> b) const
+                                                    Ptr<const MobilityModel> b,
+                                                    bool requireCurrentTime) const
 {
     CacheEntry uncached;
-    const auto& entry = GetPropagationData(ConstCast<MobilityModel>(a), ConstCast<MobilityModel>(b), uncached);
+    const auto& entry = GetPropagationData(ConstCast<MobilityModel>(a), ConstCast<MobilityModel>(b),
+                                           uncached, requireCurrentTime);
     return {entry.m_start_time, entry.m_delay, entry.m_loss, entry.m_irsProfileRevision,
             entry.m_freq, GetDirectedChannel(entry, a, b)};
 }
@@ -755,7 +757,7 @@ SionnaPropagationCache::ReleaseBatchStorage(PendingEntries& entries) const noexc
 
 const SionnaPropagationCache::CacheEntry&
 SionnaPropagationCache::GetPropagationData(Ptr<MobilityModel> a, Ptr<MobilityModel> b,
-                                           CacheEntry& uncached) const
+                                           CacheEntry& uncached, bool requireCurrentTime) const
 {
     NS_ASSERT_MSG(m_sionnaHelper, "SionnaPropagationCache must have reference to SionnaHelper.");
     // Canonicalize before cache lookup and RPC, including a first-ever uplink
@@ -777,7 +779,8 @@ SionnaPropagationCache::GetPropagationData(Ptr<MobilityModel> a, Ptr<MobilityMod
     auto matchesRequested = [&](const CacheEntry& entry) {
         // P2MP replies to other transmitters may include this pair in reverse.
         // Their globally configured TX array is not the physical STA array.
-        return Matches(entry, node_a->GetId(), node_b->GetId(), current_time) &&
+        return (!requireCurrentTime || entry.m_start_time == current_time) &&
+               Matches(entry, node_a->GetId(), node_b->GetId(), current_time) &&
                (!canonicalStar || (entry.m_a == node_a->GetId() && entry.m_b == node_b->GetId()));
     };
 

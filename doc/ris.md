@@ -16,13 +16,13 @@ Both examples use the existing native
 target. To build this target from the ns-3 root after configuration, run
 `cmake --build cmake-cache --target ns3sionna-example-passive-irs`.
 
-Start the standalone Sionna server from the ns-3 root with the Python
-environment active. It supports CPU runs and accepts the examples'
-successive sessions. Wait for the server to report its listening endpoint.
+Start the Sionna ROUTER from the ns-3 root with the Python environment
+active. It uses isolated worker recovery by default. Wait for the
+server to report its listening endpoint.
 
 ```bash
 cd contrib/sionna/model/ns3sionna
-python -u ns3sionna_server.py --bind tcp://127.0.0.1:5556 --rt_fast
+python -u ns3sionna_router.py --bind tcp://127.0.0.1:5556 --rt-fast
 ```
 
 In a second terminal, run either example from the ns-3 root. Each

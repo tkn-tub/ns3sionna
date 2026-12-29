@@ -201,6 +201,10 @@ class FakeSessionFactory:
         def dispatch(payload):
             request = message_pb2.Wrapper.FromString(payload)
             operation = request.WhichOneof("msg")
+            if operation == "sim_init_msg":
+                reply = message_pb2.Wrapper()
+                reply.sim_ack.no_error = True
+                return reply.SerializeToString()
             if operation == "channel_state_request":
                 # Deterministic reply so the concurrency test can prove the
                 # pipe stayed coherent (a crosstalked response would surface
@@ -235,6 +239,19 @@ class IsolatedSessionControlTest(unittest.TestCase):
     def _session(self):
         return IsolatedSession(FakeSessionFactory(), timeout=30,
                                max_journal_bytes=1024 * 1024)
+
+    def test_default_replays_non_position_session(self):
+        session = IsolatedSession(FakeSessionFactory(mobility_checkpoint=None), timeout=30,
+                                  max_journal_bytes=1024 * 1024)
+        try:
+            init = message_pb2.SimInitMessage(mode=1, time_evo_model="doppler")
+            self.assertEqual(session.init_simulation_env(init), (True, ""))
+            reply = message_pb2.Wrapper()
+            session.compute_cfr(message_pb2.ChannelStateRequest(time=1), reply)
+            self.assertTrue(reply.HasField("channel_state_response"))
+            self.assertFalse(session.checkpoint_only)
+        finally:
+            session.release()
 
     def test_set_rt_mode_returns_preset_and_mirrors(self):
         session = self._session()

@@ -1,16 +1,17 @@
 # RT worker recovery prototype
 
-By default, the ROUTER runs one spawned process per session. The ROUTER stays
-serial and retains the existing ZeroMQ envelopes. Only the worker initializes
-the CUDA backend for standard runs. The dashboard and numerical RT presets
-select the in-process path for compatibility.
+By default, the ROUTER runs one spawned process per session. It keeps
+a mobility checkpoint for position-based P2P, P2MP and lookahead and uses
+request replay for other sessions. This applies to CPU and CUDA, to dashboard
+runs, and to startup presets selected with `--rt-mode`. Only the worker
+initializes the RT backend. Start from `model/ns3sionna` with
+`python -u ns3sionna_router.py --rt-mode 2`.
 
-Start the experimental endpoint from `model/ns3sionna` with
-`python -u ns3sionna_router.py --rt-fast`.
-Use `--worker-timeout` and `--worker-journal-bytes` to cap each response wait
-and each session's request journal. Worker isolation currently supports the
-standard RT flags. Use `--in-process` for direct RT or `--replay` for
-request-journal recovery.
+Use `--worker-timeout` and `--worker-journal-bytes` to cap each
+response wait and each session's saved state. Explicitly select
+`--in-process` for direct RT or `--replay` for request-journal
+recovery. Recognized OptiX/CUDA runtime errors, worker exits and
+timeouts trigger a fresh worker and one retry.
 
 In `--replay` mode, the parent retains the successful SimInit and subsequent successful channel
 requests. On worker loss it starts a fresh process, replays that journal in
@@ -63,6 +64,86 @@ forecasts. Temporary radio objects are rebuilt from the next request.
 Snapshot copying and serialization add per-response overhead. The private
 local IPC link to the spawned worker is the only path for serialized
 Python checkpoint data.
+
+## Passive objects
+
+Passive objects use mobility checkpoints in the classic position-based
+P2P/P2MP path. SimInit rebuilds the scene and animation assets.
+The checkpoint restores each object's waypoint state and last heading.
+Gait phase is derived from the distance along the restored waypoint
+route. The existing radio-node checkpoint carries attached node poses.
+
+The worker records the last acknowledged byte offset of the
+ground-truth CSV. A replacement worker reopens the existing file,
+truncates rows from the interrupted request and appends the regenerated
+rows. For concurrent passive-object runs, start one ROUTER per run with a
+distinct endpoint and `NS3SIONNA_PASSIVE_GT_CSV` path. A file lock rejects
+concurrent writers to one path.
+
+The CPU regression injects an OptiX error after a CSI request has
+already written ground truth. It verifies one restart through
+`SessionRouter` and compares the ground-truth rows, link metadata and
+CFR with an uninterrupted run. Ground truth and metadata must match
+exactly. The CFR comparison uses `rtol=1e-4` and `atol=1e-5` for each
+real and imaginary component. The fixture includes a waypoint pause
+with a nonzero attachment heading.
+
+The local run passed 71 Python tests, including the passive-object
+regression, worker and dashboard tests, and two IRS recovery tests.
+It used Sionna RT 2.2.0, Mitsuba 3.9.1, Dr.Jit 1.5.0 and the
+`llvm_ad_mono_polarized` CPU backend.
+
+### Passive-object recovery test on ai1
+
+The recovery change only affects Python. Use the existing generated
+bindings, with no C++ build or package installation. The existing
+`sionna220` environment was previously measured with Python 3.12.16,
+Sionna RT 2.2.0, Mitsuba 3.9.1 and Dr.Jit 1.5.0. These commands log
+the installed versions and verify the actual CUDA backend before
+running the fault-injection test on the GPU.
+
+```bash
+set -euo pipefail
+irs_run=/scratch/zubow/ns3sionna-2.0-irs/stage1.HnuGgw6F
+irs_host=zubow@ai1.tkn.tu-berlin.de
+irs_jump=lab00.tkn.tu-berlin.de
+COPYFILE_DISABLE=1 tar -cf - \
+  model/ns3sionna/{ns3sionna_router.py,ns3sionna_server.py,rt_worker.py,rt_worker_session.py} \
+  model/ns3sionna/tests/{test_passive_objects.py,test_rt_worker.py,test_router_dashboard_hooks.py} | \
+  ssh -J "$irs_jump" -o BatchMode=yes -o ConnectTimeout=8 "$irs_host" \
+    "tar -xf - -C '$irs_run/ns-3.40/contrib/sionna'"
+ssh -J "$irs_jump" -o BatchMode=yes -o ConnectTimeout=8 "$irs_host" \
+  "TMPDIR='$irs_run/tmp' /home/ccs/zubow/miniconda3/bin/conda run -n sionna220 --no-capture-output bash -s -- '$irs_run'" <<'AI1_RECOVERY'
+set -euo pipefail
+irs_run=$1
+cd "$irs_run/ns-3.40"
+server="$PWD/contrib/sionna/model/ns3sionna"
+logs=$(mktemp -d "$irs_run/logs/passive-recovery.XXXXXX")
+printf 'Recovery logs: %s\n' "$logs"
+export TMPDIR="$irs_run/tmp" PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$server:$server/tests"
+export XDG_CACHE_HOME="$irs_run/cache" DRJIT_CACHE_DIR="$irs_run/cache/drjit"
+export MPLBACKEND=Agg MPLCONFIGDIR="$logs/matplotlib"
+python --version 2>&1 | tee "$logs/versions.log"
+nvidia-smi --query-gpu=index,name,driver_version --format=csv | tee -a "$logs/versions.log"
+python "$server/tests/test_imports.py" 2>&1 | tee -a "$logs/versions.log"
+grep -Fx 'Mitsuba variant: cuda_ad_mono_polarized' "$logs/versions.log"
+CUDA_VISIBLE_DEVICES='' python -m unittest -v \
+  test_passive_objects test_rt_worker test_router_dashboard_hooks \
+  2>&1 | tee "$logs/cpu.log"
+python -m unittest -v test_passive_objects.PassiveRecoveryTest \
+  2>&1 | tee "$logs/cuda.log"
+AI1_RECOVERY
+```
+
+The ai1 run passed 69 CPU tests and the CUDA fault-injection test on the
+H100 NVL. At 1.5 s, the test injected an OptiX exception after the worker
+wrote the unacknowledged ground-truth rows. On both backends exactly one
+replacement worker restored the checkpoint, recomputed CSI at 1.5 s and
+served the subsequent 2.2 s request. The six ground-truth rows and link
+metadata matched the control run exactly. CFR and wideband loss passed
+the numeric comparisons. Logs are under
+`/scratch/zubow/ns3sionna-2.0-irs/stage1.HnuGgw6F/logs/passive-recovery.ARGbcz/`.
 
 ## Validated runs on ai1
 

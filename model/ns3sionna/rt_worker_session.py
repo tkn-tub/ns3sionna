@@ -1,6 +1,6 @@
 """Adapter from the ROUTER session API to an isolated RT worker."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import pickle
 from threading import RLock
@@ -9,7 +9,7 @@ import numpy as np
 
 from common import message_pb2
 from mimo_data_contract import ResourceLimits
-from rt_worker import CheckpointReply, ReplayWorker
+from rt_worker import CheckpointReply, ReplayWorker, WorkerUnavailable
 
 
 # RT/mobility config attributes reported to the supervisor's startup handshake.
@@ -44,16 +44,16 @@ class SessionFactory:
     model_folder: str
     rt_fast: bool
     static_checkpoint: bool = False
-    mobility_checkpoint: bool = False
+    mobility_checkpoint: bool | None = False
+    rt_mode: int | None = None
+    rt_samples_per_src: int | None = None
+    rt_max_depth: int | None = None
 
     def __call__(self):
         from ns3sionna_server import SionnaEnv
-        import mitsuba
-
-        if mitsuba.variant() != "cuda_ad_mono_polarized":
-            raise RuntimeError(f"CUDA ray tracing required, got {mitsuba.variant()}")
         env = SionnaEnv(model_folder=self.model_folder, rt_fast=self.rt_fast,
-                        default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False)
+                        default_mode=SionnaEnv.MODE_P2MP, VERBOSE=False, rt_mode=self.rt_mode,
+                        rt_samples_per_src=self.rt_samples_per_src, rt_max_depth=self.rt_max_depth)
         return self._dispatch_for_env(env)
 
     def _dispatch_for_env(self, env):
@@ -61,18 +61,19 @@ class SessionFactory:
             # Only trusted local worker/supervisor IPC carries this state.
             update = env.last_irs_update
             profile = None if update is None else (update.SerializeToString(), env.passive_irs.phases)
-            state = pickle.dumps((env.sim_time, env.node_info, np.random.get_state(), profile),
+            passive_state = env.passive_object_checkpoint() if env.passive_objects else None
+            state = pickle.dumps((env.sim_time, env.node_info, np.random.get_state(), profile, passive_state),
                                  protocol=pickle.HIGHEST_PROTOCOL)
             return CheckpointReply(reply.SerializeToString(), state)
 
-        def dispatch(payload):
+        def dispatch(payload, recovering_checkpoint=False):
             request = message_pb2.Wrapper.FromString(payload)
             operation = request.WhichOneof("msg")
             reply = message_pb2.Wrapper()
             if operation == "sim_init_msg":
                 init = request.sim_init_msg
-                if init.passive_objects:
-                    raise ValueError("Passive objects require the standalone server or in-process ROUTER")
+                if init.passive_objects and not self.mobility_checkpoint:
+                    raise ValueError("Passive objects require mobility checkpoint recovery")
                 if self.static_checkpoint and (
                     init.mode not in (env.MODE_P2P, env.MODE_P2MP)
                     or init.time_evo_model != "position"
@@ -85,12 +86,19 @@ class SessionFactory:
                     or init.time_evo_model != "position"
                 ):
                     raise ValueError("Mobility checkpoint requires position-based P2P, P2MP or lookahead")
+                env.resume_passive_ground_truth = recovering_checkpoint
                 success, detail = env.init_simulation_env(init)
                 if not success:
                     raise RuntimeError(detail)
                 reply.sim_ack.no_error = True
             elif operation == "channel_state_request":
-                env.compute_cfr(request.channel_state_request, reply)
+                try:
+                    env.compute_cfr(request.channel_state_request, reply)
+                except RuntimeError as error:
+                    message = str(error).lower()
+                    if any(token in message for token in ("optix", "cuda_error", "cuda error", "jit_cuda")):
+                        raise WorkerUnavailable(str(error)) from error
+                    raise
                 env.resource_limits.check(reply.ByteSize(), "reply_bytes")
                 if self.mobility_checkpoint:
                     return checkpoint(reply)
@@ -104,7 +112,9 @@ class SessionFactory:
             return reply.SerializeToString()
 
         def restore(state):
-            env.sim_time, env.node_info, rng_state, profile = pickle.loads(state)
+            env.sim_time, env.node_info, rng_state, profile, passive_state = pickle.loads(state)
+            if passive_state is not None:
+                env.restore_passive_object_checkpoint(passive_state)
             if profile is not None:
                 env.restore_irs_profile(*profile)
             np.random.set_state(rng_state)
@@ -127,6 +137,7 @@ class SessionFactory:
                 return json.dumps({"ok": False, "error": str(error)}).encode()
 
         dispatch.restore = restore
+        dispatch.replay_checkpoint_input = lambda payload: dispatch(payload, recovering_checkpoint=True)
         dispatch.control = control
         # Report the measured RT backend AND the RT/mobility config to the
         # supervisor's startup handshake so the dashboard shows real values
@@ -188,6 +199,12 @@ class IsolatedSession:
         request = message_pb2.Wrapper()
         request.sim_init_msg.CopyFrom(init)
         with self._lock:
+            if self.worker.factory.mobility_checkpoint is None:
+                # SimInit mode values: -1 selects the default P2MP, 1–3 are
+                # P2P, P2MP and lookahead. Other sessions use request replay.
+                self.checkpoint_only = init.time_evo_model == "position" and init.mode in (-1, 1, 2, 3)
+                self.worker.factory = replace(self.worker.factory,
+                                              mobility_checkpoint=self.checkpoint_only)
             self.worker.request(request.SerializeToString())
         return True, ""
 

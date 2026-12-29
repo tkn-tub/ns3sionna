@@ -99,8 +99,7 @@ control channel (`\x02` + JSON `{"mode": N}`, JSON ack — the CSI message
 proto is unchanged). The switch is journaled like any other control
 operation (`ReplayWorker.control`), so `rt_mode` survives a worker crash:
 journal replay → checkpoint restore → retry restores the selected mode
-(see [RT worker recovery](rt-worker-recovery.md)). The startup `--rt-mode`
-flag remains in-process-only; runtime switching is independent of it.
+(see [RT worker recovery](rt-worker-recovery.md)). The startup `--rt-mode` flag selects the initial preset in either mode.
 
 ## HTTP API
 

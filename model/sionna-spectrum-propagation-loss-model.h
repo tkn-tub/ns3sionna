@@ -108,6 +108,16 @@ class SionnaSpectrumPropagationLossModel : public SpectrumPropagationLossModel
 
     void SetPropagationCache(Ptr<SionnaPropagationCache> propagationCache);
 
+    /** Freeze current channel samples for one transmitted broadcast PPDU. */
+    void PrepareBroadcastCsi(uint64_t ppduId,
+                             Ptr<const MobilityModel> transmitter,
+                             const std::vector<Ptr<const MobilityModel>>& receivers);
+
+    /** Broadcast CSI at a receiver's spectrum input. The PPDU need not decode. */
+    typedef void (*BroadcastCsiRxCallback)(uint64_t ppduId,
+                                           uint32_t receiverId,
+                                           const SionnaChannelSample& sample);
+
     /**
      * Bypass the Sionna cache with a deterministic normalized CFR. Intended
      * for reproducible examples and end-to-end tests.
@@ -271,6 +281,15 @@ class SionnaSpectrumPropagationLossModel : public SpectrumPropagationLossModel
     double m_fixedPathLossDb{0.0};
     double m_receiverNoiseFigureDb{
         std::numeric_limits<double>::quiet_NaN()};
+
+    struct BroadcastCsi
+    {
+        uint64_t ppduId;
+        std::map<uint32_t, SionnaChannelSample> samples;
+    };
+    // At most one outstanding broadcast snapshot per transmitter.
+    std::map<uint32_t, BroadcastCsi> m_broadcastCsi;
+    TracedCallback<uint64_t, uint32_t, const SionnaChannelSample&> m_broadcastCsiRxTrace;
 
     TracedCallback<uint64_t, uint32_t, uint32_t, double, double, uint32_t> m_mimoRxTrace;
     /** Addressed HE-MU payload result: UID, user ID, TX/RX node IDs, and numerical result. */

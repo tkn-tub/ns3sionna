@@ -71,6 +71,18 @@
   .shot .bar i{width:10px;height:10px;border-radius:50%;background:#334155}
   .shot .bar span{margin-left:8px;font:500 12px/1 var(--mono);color:var(--muted)}
   .shot img{display:block;width:100%;height:auto}
+  .shot a{display:block;cursor:zoom-in}
+  .shot a:focus-visible{outline-offset:-4px}
+  .dashboard-zoom{position:fixed;inset:0;margin:auto;width:min(96vw,1920px);max-width:96vw;
+    max-height:94vh;padding:12px;background:var(--bg2);color:var(--ink);
+    border:1px solid var(--line);border-radius:16px;overflow:auto}
+  .dashboard-zoom::backdrop{background:rgba(7,11,20,.88)}
+  .dashboard-zoom form{display:flex;justify-content:flex-end;margin-bottom:8px}
+  .dashboard-zoom button{font:inherit;color:var(--ink);background:var(--panel);
+    border:1px solid var(--line);border-radius:8px;padding:4px 12px;cursor:pointer}
+  .dashboard-zoom img{display:block;width:100%;height:auto;max-height:calc(94vh - 76px);
+    object-fit:contain}
+
   .shot::after{content:"";position:absolute;inset:-1px;border-radius:16px;pointer-events:none;
     background:linear-gradient(160deg,rgba(34,211,238,.18),transparent 35%)}
 
@@ -108,6 +120,8 @@
   .gal{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
   .gitem{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--bg2)}
   .gitem img{width:100%;height:210px;object-fit:cover;display:block}
+  .ris-comparison img{height:auto;object-fit:contain}
+  .gitem video{width:100%;height:210px;object-fit:contain;display:block;background:var(--bg)}
   .gitem .cap{padding:16px 18px}
   .gitem h3{font-size:15.5px;margin-bottom:4px}
   .gitem h3 a{color:var(--ink)}
@@ -198,7 +212,9 @@
     </div>
     <figure class="shot">
       <div class="bar"><i style="background:#f87171"></i><i style="background:#fbbf24"></i><i style="background:#34d399"></i><span>ns3sionna dashboard — live Munich run</span></div>
-      <img src="assets/dashboard.png" alt="Live dashboard showing a Munich scene map and ray-tracing request metrics" width="1920" height="980">
+      <a id="open-dashboard-zoom" href="assets/dashboard.png" aria-label="Enlarge dashboard screenshot">
+        <img src="assets/dashboard.png" alt="Live dashboard showing a Munich scene map and ray-tracing request metrics" width="1920" height="980">
+      </a>
     </figure>
   </div>
 
@@ -278,13 +294,31 @@
 <section id="examples"><div class="wrap">
   <div class="shead">
     <h2>Examples</h2>
-    <p>Explore outdoor coverage, moving scatterers and configurable reflecting surfaces.</p>
+    <p>Explore indoor RIS, moving scatterers and outdoor simulations.</p>
   </div>
   <div class="gal">
-    <article class="gitem"><img src="assets/munich2.png" alt="3D Munich scene with a ray-traced coverage overlay" width="856" height="780" loading="lazy">
-      <div class="cap"><h3><a href="https://github.com/tkn-tub/ns3sionna/blob/main/examples/example-munich-sionna.cc">Outdoor propagation</a></h3><p>Ray-traced coverage in the bundled Munich scene.</p></div></article>
-    <article class="gitem"><img src="assets/munich-crowd-preview.png" alt="Rooftop access point and pedestrians in a Munich plaza" width="1600" height="1080" loading="lazy">
-      <div class="cap"><h3><a href="assets/munich-crowd-preview.png">Crowd and micro-Doppler</a></h3><p>Five mobile Wi-Fi stations, ten passive pedestrians and per-station CSI from AP broadcasts.</p></div></article>
+    <article class="gitem">
+      <a class="ris-comparison" href="assets/apartment-ris-on.png">
+        <img src="assets/apartment-ris-on.png" alt="Southeast apartment view. An orange signal path reflects from the wall-mounted RIS and passes through the doorway to the station." width="1000" height="650" loading="lazy">
+      </a>
+      <div class="cap">
+        <h3>Indoor apartment with RIS</h3>
+        <p>Mean TCP goodput was <strong>46.97 Mbit/s without RIS</strong> and
+        <strong>86.55 Mbit/s with RIS</strong> in the paired 20 MHz SISO simulation.
+        The orange path reflects from the wall-mounted panel beside the doorway.</p>
+      </div>
+    </article>
+    <article class="gitem">
+      <video autoplay muted loop controls playsinline preload="auto" poster="assets/munich-crowd-preview.png"
+             aria-label="Munich crowd animation with signal paths to five Wi-Fi stations">
+        <source src="assets/munich-demo-signal-paths.mp4" type="video/mp4">
+      </video>
+      <div class="cap">
+        <h3>Crowd and micro-Doppler</h3>
+        <p>Five mobile Wi-Fi stations, ten passive pedestrians and per-station CSI from AP broadcasts.
+        Colored lines show signal paths. Orange highlights mark scattering on passive pedestrians.</p>
+      </div>
+    </article>
     <article class="gitem"><img src="assets/ex2_munich_paper.jpg" alt="Outdoor Munich simulation studied in the ns3sionna paper" width="903" height="678" loading="lazy">
       <div class="cap"><h3><a href="https://arxiv.org/abs/2412.20524">Published case study</a></h3><p>The outdoor scenario from the original ns3sionna paper.</p></div></article>
   </div>
@@ -371,5 +405,19 @@
   </div>
 </div></footer>
 
+<dialog id="dashboard-zoom" class="dashboard-zoom" aria-label="Enlarged dashboard screenshot">
+  <form method="dialog"><button autofocus>Close</button></form>
+  <img src="assets/dashboard.png" alt="Live dashboard showing a Munich scene map and ray-tracing request metrics" width="1920" height="980">
+</dialog>
+<script>
+  const dashboardThumbnail = document.getElementById("open-dashboard-zoom");
+  const dashboardZoom = document.getElementById("dashboard-zoom");
+  dashboardThumbnail.addEventListener("click", event => {
+    if (typeof dashboardZoom.showModal !== "function" || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    dashboardZoom.showModal();
+  });
+</script>
 </body>
 </html>
