@@ -24,10 +24,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Check out the target branch (local, remote, or create it as an orphan).
-if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  git -C "$ROOT" worktree add --detach "$WORK" "$BRANCH"
-elif git -C "$ROOT" ls-remote --exit-code --heads "$REMOTE" "$BRANCH" >/dev/null 2>&1; then
+# Base the publish on the remote branch tip so pushes stay fast-forwards;
+# only create the branch as an orphan when it does not exist remotely yet.
+# (A stale local branch of the same name must not win over the remote state.)
+if git -C "$ROOT" ls-remote --exit-code --heads "$REMOTE" "$BRANCH" >/dev/null 2>&1; then
   git -C "$ROOT" fetch --quiet "$REMOTE" "$BRANCH"
   git -C "$ROOT" worktree add --detach "$WORK" FETCH_HEAD
 else
