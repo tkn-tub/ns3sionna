@@ -71,6 +71,8 @@ class SessionFactory:
             reply = message_pb2.Wrapper()
             if operation == "sim_init_msg":
                 init = request.sim_init_msg
+                if init.passive_objects:
+                    raise ValueError("Passive objects require the standalone server or in-process ROUTER")
                 if self.static_checkpoint and (
                     init.mode not in (env.MODE_P2P, env.MODE_P2MP)
                     or init.time_evo_model != "position"

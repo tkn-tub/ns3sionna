@@ -32,6 +32,8 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 #include <zmq.hpp>
 
@@ -203,6 +205,60 @@ public:
 
     /** Remove all explicit node-orientation overrides. */
     void ClearNodeOrientations();
+
+    // ID range for passive objects: clearly separated from radio node IDs
+    // (enforced by the helper and the server).
+    const static uint32_t PASSIVE_OBJECT_ID_MIN = 1000000;
+
+    /**
+     * A radio node rigidly attached to a passive scatterer object (e.g. a
+     * smartphone held by the walking person). The server co-moves the node
+     * with the passive object: before every CSI request it places the node at
+     * parent_pos + R_z(heading)*offset, overriding the node's own mobility.
+     */
+    struct SionnaPassiveAttachment
+    {
+        uint32_t nodeId{0};                         ///< radio node id (must exist in the scenario)
+        Vector offset{0.0, 0.0, 0.0};               ///< offset in the passive object's local frame [m]
+        bool followHeading{true};                   ///< rotate offset with the travel heading (body-mounted)
+    };
+
+    /**
+     * Description of a passive (non-radio) scatterer object, e.g. a clothed
+     * person. Passive objects only reflect/scatter/absorb rays; they never
+     * become TX or RX nodes.
+     */
+    struct SionnaPassiveObject
+    {
+        uint32_t id{0};                              ///< >= PASSIVE_OBJECT_ID_MIN
+        std::string meshFile;                        ///< OBJ mesh file (Blender export), relative to the scene folder; empty when animationManifest is set
+        std::string animationManifest;               ///< walk-animation manifest (JSON) path; empty -> static meshFile. Exactly one of the two must be set.
+        std::string material;                        ///< radio material name; empty -> server default "human_body"
+        std::vector<std::pair<Vector, double>> waypoints; ///< path: position + pause [s] upon arrival; first entry = start
+        double speed{1.2};                          ///< constant travel speed [m/s], must be > 0
+        bool alignToHeading{true};                  ///< rotate mesh to face travel direction (forward axis = +x)
+        bool hasOrientation{false};                 ///< use an explicit orientation instead of heading-following (not supported with animations)
+        double azimuthDegrees{0.0};
+        double elevationDegrees{0.0};
+        double rollDegrees{0.0};
+        std::vector<SionnaPassiveAttachment> attachments; ///< radio nodes co-moving with this object
+    };
+
+    /**
+     * Register a passive scatterer object. Must be called before Start().
+     *
+     * Mobility is simulated server-side from the waypoint path (Option A):
+     * the object starts at waypoints[0] at t=0, travels at constant `speed`
+     * and pauses at each waypoint; after the last waypoint it stays put.
+     * Waypoint positions refer to the mesh's axis-aligned bounding-box
+     * center. The server writes a ground-truth CSV (time, ID, position,
+     * velocity) for every configured passive object.
+     *
+     * Throws std::invalid_argument on invalid configuration (ID range,
+     * duplicates, meshFile/animationManifest XOR violation, non-positive
+     * speed, empty path, explicit orientation with an animation).
+     */
+    void AddPassiveObject(const SionnaPassiveObject& object);
     /**
      * Populate array and explicit node-orientation fields in an IPC message.
      *
@@ -302,6 +358,7 @@ private:
     AntennaArrayConfiguration m_txArray;
     AntennaArrayConfiguration m_rxArray;
     std::map<uint32_t, NodeOrientation> m_nodeOrientations;
+    std::vector<SionnaPassiveObject> m_passiveObjects;
     std::optional<ns3sionna::PassiveIrsConfig> m_passiveIrs;
     uint32_t m_activeIrsCells{0};
     uint64_t m_irsRevision{0};

@@ -255,3 +255,159 @@ class RandomWalkMobility(AbstractMobility):
             if self.rng is None:
                 return np.random.normal(self.direction_params[0], self.direction_params[1])
             return self.rng.normal(self.direction_params[0], self.direction_params[1])
+
+
+class WaypointMobility(AbstractMobility):
+    '''
+    Server-side waypoint mobility for passive objects (e.g. a walking person).
+
+    The object travels a polyline path at constant speed and pauses at each
+    waypoint upon arrival (the first waypoint's pause is ignored). The motion
+    is fully deterministic and analytic: the state at any time follows from
+    the path geometry alone (no RNG, no wall reflection -- waypoints are
+    expected to be collision-free). After the last waypoint the object stays
+    put.
+
+    Waypoint positions refer to the mesh's axis-aligned bounding-box center
+    when the mobility drives a scene object.
+
+    author: Zubow
+    '''
+    def __init__(self, node_id, waypoints, speed, collect_history=True, history_limit=1024):
+        '''
+        :param waypoints: sequence of (position[3], pause_seconds); the first
+                          entry is the start position at t=0
+        :param speed: constant travel speed [m/s], must be > 0
+        '''
+        if len(waypoints) < 1:
+            raise ValueError('WaypointMobility requires at least one waypoint')
+        speed = float(speed)
+        if not np.isfinite(speed) or speed <= 0.0:
+            raise ValueError(f'WaypointMobility speed must be finite and > 0, got {speed}')
+
+        points = []
+        pauses = []
+        for entry in waypoints:
+            pos, pause = entry
+            pos = np.array(pos, dtype=np.float64)
+            pause = float(pause)
+            if pos.shape != (3,) or not np.all(np.isfinite(pos)):
+                raise ValueError(f'Waypoint position must be a finite 3-vector, got {pos}')
+            if not np.isfinite(pause) or pause < 0.0:
+                raise ValueError(f'Waypoint pause must be finite and >= 0, got {pause}')
+            points.append(pos)
+            pauses.append(pause)
+        self.waypoints = points
+        self.pauses = pauses
+        self.speed = speed
+
+        # Timeline: [departure_i, arrival_i] travel segments; pauses at
+        # waypoints 1..n-1 are inserted between segments. The final arrival
+        # ends all motion.
+        self._segment_departs = []
+        self._segment_arrivals = []
+        self._segment_dirs = []
+        self._segment_lengths = []
+        t = 0.0
+        for i in range(len(points) - 1):
+            delta = points[i + 1] - points[i]
+            length = float(np.linalg.norm(delta))
+            self._segment_dirs.append(delta / length if length > 0 else None)
+            self._segment_lengths.append(length)
+            self._segment_departs.append(t)
+            t += length / speed
+            self._segment_arrivals.append(t)
+            if i + 1 < len(points) - 1:  # pause at intermediate waypoint
+                t += pauses[i + 1]
+        self._motion_end_time = t  # arrival at the last waypoint
+        self._last_point = points[-1].copy()
+
+        super(WaypointMobility, self).__init__(node_id, points[0], collect_history, history_limit)
+        self.update_pos(0, self.pos.copy(), self._velocity_at(0), False)
+
+
+    def _velocity_at(self, req_time):
+        # req_time is in ns; the schedule is in seconds.
+        t = req_time / 1e9
+        if t >= self._motion_end_time:
+            return np.zeros(3)
+        for i, (depart, arrive) in enumerate(zip(self._segment_departs, self._segment_arrivals)):
+            if t < depart:  # inside a pause before segment i
+                return np.zeros(3)
+            if t <= arrive:
+                if self._segment_dirs[i] is None:  # degenerate zero-length segment
+                    continue
+                return self._segment_dirs[i] * self.speed
+        return np.zeros(3)
+
+
+    def _position_at(self, req_time):
+        # req_time is in ns; the schedule is in seconds.
+        t = req_time / 1e9
+        if t >= self._motion_end_time:
+            return self._last_point.copy()
+        for i, (depart, arrive) in enumerate(zip(self._segment_departs, self._segment_arrivals)):
+            if t <= depart:
+                return self.waypoints[i].copy()
+            if t <= arrive:
+                travelled = (t - depart) * self.speed
+                return self.waypoints[i] + self._segment_dirs[i] * travelled
+        return self._last_point.copy()
+
+
+    def update_to_time(self, req_time):
+        '''Advance the analytic state to ``req_time`` [ns] and record history.
+
+        Monotonic in req_time like the other mobility models (update_pos
+        asserts sim_time >= last_update).
+        '''
+        req_time = int(req_time)
+        if req_time < self.last_update:
+            raise ValueError(f'WaypointMobility time went backwards: {req_time} < {self.last_update}')
+        if req_time == self.last_update:
+            return
+        self.update_pos(req_time, self._position_at(req_time), self._velocity_at(req_time), False)
+
+
+    def motion_end_time(self):
+        '''Simulation time [ns] at which the object reached its last waypoint.'''
+        return int(self._motion_end_time * 1e9)
+
+
+    def get_distance_traveled(self, req_time):
+        '''Cumulative path distance [m] traveled by ``req_time`` [ns].
+
+        Gait animation couples to this value (one gait period = one stride),
+        so the phase freezes during waypoint pauses and after the final
+        arrival, exactly like the motion itself.
+        '''
+        # req_time is in ns; the schedule is in seconds.
+        t = req_time / 1e9
+        travelled = 0.0
+        for i, (depart, arrive) in enumerate(zip(self._segment_departs, self._segment_arrivals)):
+            if t >= arrive:
+                travelled += self._segment_lengths[i]
+            elif t >= depart:
+                travelled += (t - depart) * self.speed
+                break
+            else:
+                break
+        return travelled
+
+
+    def get_pos_at(self, req_time):
+        return self._position_at(req_time)
+
+
+    def get_velo_at(self, req_time):
+        return self._velocity_at(req_time)
+
+
+    def get_next_direction_angle(self):
+        # Waypoint paths are predefined; no random direction changes.
+        return 0.0
+
+
+    def check_set_new_velocity(self, sim_time, distance, allow_change=True):
+        # Motion is fully determined by the waypoint schedule.
+        pass

@@ -131,9 +131,27 @@ message SimInitMessage {
             RandomVariableStream direction = 6;
         }
 
+        // Waypoint mobility: the object follows a polyline path at constant
+        // speed and pauses at waypoints upon arrival. Fully deterministic
+        // (no RNG): the position at any time follows from the path geometry.
+        // The first waypoint is the start position (its pause is ignored).
+        // After the last waypoint the object stays put. Used by passive
+        // objects (server-simulated mobility); also available for radio
+        // nodes with a predefined path.
+        message WaypointModel {
+            message Waypoint {
+                Vector position = 1;
+                double pause_s = 2; // pause duration upon arrival [s], 0 = no pause
+            }
+
+            repeated Waypoint waypoints = 1;
+            double speed = 2; // constant travel speed [m/s], must be > 0
+        }
+
         oneof model {
             ConstantPositionModel constant_position_model = 2;
             RandomWalkModel random_walk_model = 3;
+            WaypointModel waypoint_model = 5;
         }
 
         // Optional node orientation. Angles are expressed in degrees and are
@@ -163,6 +181,74 @@ message SimInitMessage {
     }
     Randomness randomness = 14;
     PassiveIrsConfig passive_irs = 15;
+
+    // Passive (non-radio) scatterers, e.g. a clothed person. Passive objects
+    // never become TX or RX nodes; they only reflect/scatter/absorb rays.
+    // IDs must be >= 1000000 (PASSIVE_OBJECT_ID_MIN) to keep them clearly
+    // separated from radio node IDs. Mobility is simulated server-side from
+    // the waypoint model (ns-3 sends the model parameters once at Start()).
+    // The mesh file is an OBJ exported from Blender, resolved relative to
+    // the scene file's folder; the server loads it into the Sionna scene and
+    // updates position/orientation/velocity per CSI request.
+    message PassiveObject {
+        uint32 id = 1; // >= 1000000
+        string mesh_file = 2; // e.g. "models/human.obj"; empty when
+                              // "animation" is set (first frame is loaded)
+        string material = 3; // radio material name; empty -> server default "human_body"
+
+        // Server-side mobility: waypoints + constant speed. The waypoint
+        // positions refer to the mesh's axis-aligned bounding-box center.
+        NodeInfo.WaypointModel mobility = 4;
+
+        // Explicit orientation in degrees (same convention as
+        // NodeInfo.Orientation). When absent and align_to_heading is set,
+        // the server rotates the mesh to face the travel direction
+        // (mesh forward axis = +x). When both are absent, the mesh keeps
+        // its exported orientation.
+        NodeInfo.Orientation orientation = 5;
+        bool align_to_heading = 6;
+
+        // Walk-animation manifest (JSON). When set, the mesh is loaded from
+        // the manifest's first frame and the gait is animated per CSI
+        // request by interpolating between adjacent pose frames; the gait
+        // phase follows the distance traveled along the waypoints (one gait
+        // period = one stride), so the feet do not slip. "mesh_file" must
+        // then be empty.
+        PassiveAnimation animation = 7;
+
+        // Radio nodes rigidly attached to this passive object (e.g. a
+        // smartphone held by the walking person, co-moving with it). Before
+        // every CSI request the server places each attached node at
+        //     parent_pos + R_z(heading) * offset
+        // overriding the node's own mobility (the resulting position is fed
+        // back into the node's ns-3 mobility model with each CSI response).
+        // "heading" is the passive object's travel direction (atan2 of its
+        // velocity) while it moves;
+        // while stationary the last travel heading is retained. "offset" is
+        // expressed in the passive object's local frame (forward = +x after
+        // the align_to_heading load-time rotation, left = +y, up = +z).
+        // follow_heading rotates the offset with the travel heading (rigidly
+        // body-mounted); when false the offset is a fixed world offset. The
+        // attached node's velocity is set to the parent's translational
+        // velocity (rotational Doppler at waypoint corners is not modeled).
+        // The node id must reference a radio node in SimInitMessage.nodes.
+        message Attachment {
+            uint32 node_id = 1;
+            NodeInfo.Vector offset = 2;
+            bool follow_heading = 3;
+        }
+        repeated Attachment attachments = 8;
+    }
+
+    message PassiveAnimation {
+        // Path to the animation manifest JSON (e.g. relative to the server
+        // working directory). The manifest describes a seamless loop of
+        // single-mesh pose frames sharing one topology; frame paths are
+        // resolved relative to the manifest's directory. See
+        // doc/device-free-localization.md.
+        string manifest_file = 1;
+    }
+    repeated PassiveObject passive_objects = 16;
 }
 
 // sent my Sioanna to confirm reception of SimInitMessage or CloseRequest
@@ -171,6 +257,7 @@ message SimAck {
     string error_msg = 2; // the error message in case of an error
     bool passive_irs_configured = 3; // confirms support for a requested panel
     bool passive_irs_paths_configured = 4; // confirms support for explicit path selection
+    bool passive_objects_configured = 5;
 }
 
 // send my NS3 to ask Sionna about current channel condition

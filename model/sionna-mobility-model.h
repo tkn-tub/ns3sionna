@@ -14,6 +14,9 @@
 #include "ns3/ptr.h"
 #include "ns3/random-variable-stream.h"
 
+#include <utility>
+#include <vector>
+
 namespace ns3
 {
 
@@ -21,6 +24,7 @@ namespace ns3
  * The mobility models available in ns3sionna:
  * - constant position
  * - random walk
+ * - waypoint (predefined polyline path, simulated server-side)
  *
  * Note: mobility is simulated inside Sionna and propagated back no ns3.
  */
@@ -35,7 +39,8 @@ class SionnaMobilityModel : public MobilityModel
         enum Model
         {
             MODEL_CONSTANT_POSITION,
-            MODEL_RANDOM_WALK
+            MODEL_RANDOM_WALK,
+            MODEL_WAYPOINT
         };
 
         enum Mode
@@ -59,6 +64,19 @@ class SionnaMobilityModel : public MobilityModel
 
         Ptr<RandomVariableStream> GetDirection() const;
 
+        // --- waypoint mobility (MODEL_WAYPOINT) --- //
+        // Append a waypoint (position + pause [s] upon arrival). The first
+        // waypoint appended is the start position at t=0; its pause is ignored.
+        // After the last waypoint the node stays put. The motion is fully
+        // deterministic (no RNG) and simulated server-side.
+        void AddWaypoint(const Vector& position, double pauseSeconds);
+
+        void SetWaypointSpeed(double speed);
+
+        double GetWaypointSpeed() const;
+
+        const std::vector<std::pair<Vector, double>>& GetWaypoints() const;
+
     private:
         Vector DoGetPosition() const override;
 
@@ -74,6 +92,9 @@ class SionnaMobilityModel : public MobilityModel
         Time m_modeTime;
         Ptr<RandomVariableStream> m_speed;
         Ptr<RandomVariableStream> m_direction;
+        // Waypoint model state (only used when m_model == MODEL_WAYPOINT).
+        std::vector<std::pair<Vector, double>> m_waypoints;
+        double m_waypointSpeed{1.0};
 };
 
 } // namespace ns3

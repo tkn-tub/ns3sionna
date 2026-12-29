@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ns3sionna 2.0 — Ray-traced Wi-Fi simulation in ns-3</title>
+<meta name="description" content="Ray-traced Wi-Fi simulation and wireless sensing in ns-3 with Sionna RT, RIS/IRS, moving passive scatterers, CSI export and a live dashboard.">
+<meta name="theme-color" content="#070b14">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ns3sionna 2.0 — Ray-traced Wi-Fi simulation in ns-3">
+<meta property="og:description" content="Study Wi-Fi with scene-specific channels or develop wireless sensing applications using exported CSI.">
+<link rel="icon" type="image/jpeg" href="assets/ns3sionna_logo_small.jpg">
+<style>
+  :root{
+    --bg:#070b14; --bg2:#0b1120; --panel:rgba(148,163,184,.06);
+    --line:rgba(148,163,184,.16); --ink:#e2e8f0; --muted:#94a3b8;
+    --cyan:#22d3ee; --violet:#8b5cf6; --green:#34d399;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth;scroll-padding-top:80px}
+  .skip{position:absolute;left:16px;top:8px;z-index:60;padding:8px 14px;
+    background:var(--bg2);transform:translateY(-150%)}
+  .skip:focus{transform:translateY(0)}
+  body{background:var(--bg);color:var(--ink);
+    font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  body::before{content:"";position:fixed;inset:0;z-index:-1;
+    background:
+      radial-gradient(60rem 40rem at 85% -10%,rgba(139,92,246,.16),transparent 60%),
+      radial-gradient(50rem 35rem at -10% 20%,rgba(34,211,238,.12),transparent 60%),
+      radial-gradient(40rem 30rem at 50% 110%,rgba(52,211,153,.08),transparent 60%)}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+  a{color:var(--cyan);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,pre{font-family:var(--mono)}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:4px}
+
+  /* nav */
+  nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+    background:rgba(7,11,20,.72);border-bottom:1px solid var(--line)}
+  .nav-in{display:flex;align-items:center;gap:28px;min-height:64px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink)}
+  .brand img{width:32px;height:32px;border-radius:8px}
+  .brand .ver{font:600 11px/1 var(--mono);color:var(--cyan);border:1px solid rgba(34,211,238,.4);
+    padding:4px 7px;border-radius:999px}
+  .nav-in ul{display:flex;flex-wrap:wrap;gap:10px 22px;list-style:none;margin-left:auto;align-items:center;min-width:0}
+  .nav-in ul a{color:var(--muted);font-size:14.5px}
+  .nav-in ul a:hover{color:var(--ink);text-decoration:none}
+  .gh{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);
+    padding:8px 14px;border-radius:10px;color:var(--ink)!important;font-size:14px}
+  .gh:hover{border-color:var(--cyan)}
+
+  /* hero */
+  header{padding:96px 0 72px}
+  .hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;align-items:center}
+  h1{font-size:clamp(38px,5vw,58px);line-height:1.08;letter-spacing:-.02em;margin:18px 0 10px}
+  .lede{font-size:18.5px;color:var(--muted);max-width:34rem}
+  .lede b{color:var(--ink);font-weight:600}
+  .cta{display:flex;gap:14px;margin:32px 0 26px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:9px;padding:12px 22px;border-radius:12px;
+    font-weight:600;font-size:15px}
+  .btn-primary{background:linear-gradient(92deg,#0891b2,#7c3aed);color:#fff;
+    box-shadow:0 8px 30px rgba(34,211,238,.25)}
+  .btn-primary:hover{text-decoration:none;filter:brightness(1.1)}
+  .btn-ghost{border:1px solid var(--line);color:var(--ink)}
+  .btn-ghost:hover{border-color:var(--cyan);text-decoration:none}
+  .shot{position:relative;border-radius:16px;border:1px solid var(--line);
+    background:var(--bg2);box-shadow:0 30px 80px rgba(0,0,0,.55);overflow:hidden}
+  .shot .bar{display:flex;gap:6px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .shot .bar i{width:10px;height:10px;border-radius:50%;background:#334155}
+  .shot .bar span{margin-left:8px;font:500 12px/1 var(--mono);color:var(--muted)}
+  .shot img{display:block;width:100%;height:auto}
+  .shot::after{content:"";position:absolute;inset:-1px;border-radius:16px;pointer-events:none;
+    background:linear-gradient(160deg,rgba(34,211,238,.18),transparent 35%)}
+
+  section{padding:72px 0}
+  .shead{max-width:44rem;margin-bottom:44px}
+  .shead h2{font-size:clamp(26px,3.2vw,36px);letter-spacing:-.01em;margin:14px 0 10px}
+  .shead p{color:var(--muted);font-size:16.5px}
+
+  /* feature cards */
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px;
+    transition:border-color .2s,transform .2s}
+  .card h3{font-size:17.5px;margin-bottom:8px}
+  .card p{font-size:14.5px;color:var(--muted)}
+  .card p code{font-size:12.5px;color:var(--cyan);background:rgba(34,211,238,.08);
+    padding:1px 6px;border-radius:6px}
+
+  /* architecture */
+  #architecture{background:var(--bg2);border-block:1px solid var(--line)}
+  .arch{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
+    gap:14px;align-items:stretch;background:var(--bg2)}
+  .arch .node{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:24px}
+  .arch .node h3{font:700 15px/1.3 var(--mono);color:var(--cyan);margin-bottom:4px}
+  .arch .sub{font-size:12.5px;color:var(--muted);margin-bottom:14px}
+  .arch .node ul{list-style:none;font-size:13.5px;color:var(--ink)}
+  .arch .node li{padding:5px 0;border-top:1px dashed var(--line)}
+  .arch .node li:first-child{border-top:0}
+  .arch .link{display:grid;place-content:center;min-width:110px;text-align:center;
+    font:600 12px/1.5 var(--mono);color:#a992fa}
+  .arch .details{color:var(--muted)}
+  .arch .arrow{font-size:22px}
+  .arch .arrow::before{content:"⇄"}
+
+  /* gallery */
+  .gal{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .gitem{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--bg2)}
+  .gitem img{width:100%;height:210px;object-fit:cover;display:block}
+  .gitem .cap{padding:16px 18px}
+  .gitem h3{font-size:15.5px;margin-bottom:4px}
+  .gitem h3 a{color:var(--ink)}
+  .gitem h3 a:hover{color:var(--cyan)}
+  .gitem p{font-size:13.5px;color:var(--muted)}
+
+  /* quickstart */
+  .term{background:#0d1424;border:1px solid var(--line);border-radius:16px;overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .term .bar{display:flex;align-items:center;gap:8px;padding:11px 16px;border-bottom:1px solid var(--line);
+    font:500 12.5px/1 var(--mono);color:var(--muted)}
+  .term .bar i{width:10px;height:10px;border-radius:50%}
+  .terminal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:24px 0}
+  .term pre{padding:22px 26px;font-size:13.5px;line-height:1.8;overflow-x:auto;color:#cbd5e1}
+  .term .c{color:#94a3b8}.term .g{color:var(--green)}.term .y{color:#fbbf24}
+
+  /* docs */
+  .docs{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .doc{display:flex;gap:14px;align-items:flex-start;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+  .doc:hover{border-color:rgba(139,92,246,.5);text-decoration:none}
+  .doc .t{font-weight:600;font-size:14.5px;color:var(--ink)}
+  .doc .d{font-size:13px;color:var(--muted);margin-top:3px}
+  .doc .ar{color:var(--violet);font-size:18px;line-height:1.4}
+
+  /* citation */
+  .citebox{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+  .citebox .txt{font-size:15px;color:var(--muted)}
+  .citebox .txt b{color:var(--ink)}
+  .bib{background:#0d1424;border:1px solid var(--line);border-radius:14px;padding:20px 24px;
+    font:12.5px/1.75 var(--mono);color:#9fb3c8;overflow-x:auto;white-space:pre}
+
+  footer{border-top:1px solid var(--line);padding:48px 0 60px;margin-top:40px}
+  .foot{display:flex;justify-content:space-between;gap:32px;flex-wrap:wrap}
+  .foot .meta{font:500 12.5px/2 var(--mono);color:var(--muted);text-align:right}
+
+  @media (max-width:960px){
+    .hero,.citebox{grid-template-columns:minmax(0,1fr)}
+    .grid,.gal,.docs{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .arch{grid-template-columns:minmax(0,1fr)}
+    .arch .arrow::before{content:"↕"}
+    nav{position:static}
+    .nav-in{flex-wrap:wrap;gap:8px 20px;padding-block:12px}
+    .nav-in ul{margin-left:0;gap:6px 16px}
+    .terminal-grid{grid-template-columns:1fr}
+    html{scroll-padding-top:16px}
+  }
+  @media (max-width:640px){
+    .wrap{padding-inline:16px}
+    .grid,.gal,.docs{grid-template-columns:minmax(0,1fr)}
+    header{padding:48px 0 20px}
+    section{padding:44px 0}
+    .foot .meta{text-align:left}
+  }
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<a class="skip" href="#content">Skip to content</a>
+<nav aria-label="Main navigation"><div class="wrap nav-in">
+  <a class="brand" href="#content"><img src="assets/ns3sionna_logo_small.jpg" alt="" width="32" height="32">ns3sionna <span class="ver">2.0</span></a>
+  <ul>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#examples">Examples</a></li>
+    <li><a href="#quickstart">Quick start</a></li>
+    <li><a href="#docs">Docs</a></li>
+    <li class="ghli"><a class="gh" href="https://github.com/tkn-tub/ns3sionna">GitHub</a></li>
+  </ul>
+</div></nav>
+
+<main id="content" tabindex="-1">
+<header><div class="wrap">
+  <div class="hero">
+    <div>
+      <h1>Ray-traced Wi-Fi<br>and wireless sensing</h1>
+      <p class="lede">ns3sionna connects the IEEE 802.11 stack in <b>ns-3</b> to
+      <b>NVIDIA Sionna RT</b>. Simulate Wi-Fi with scene-specific channels and
+      use exported channel state information to develop sensing applications.
+      Indoor and outdoor scenes support <b>RIS/IRS</b> and <b>moving passive
+      scatterers</b>.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#quickstart">Quick start →</a>
+        <a class="btn btn-ghost" href="https://github.com/tkn-tub/ns3sionna">Browse source</a>
+        <a class="btn btn-ghost" href="https://arxiv.org/abs/2412.20524">Paper</a>
+      </div>
+    </div>
+    <figure class="shot">
+      <div class="bar"><i style="background:#f87171"></i><i style="background:#fbbf24"></i><i style="background:#34d399"></i><span>ns3sionna dashboard — live Munich run</span></div>
+      <img src="assets/dashboard.png" alt="Live dashboard showing a Munich scene map and ray-tracing request metrics" width="1920" height="980">
+    </figure>
+  </div>
+
+</div></header>
+
+<section id="features"><div class="wrap">
+  <div class="shead">
+    <h2>Capabilities</h2>
+    <p>Per-antenna and per-subcarrier channel responses drive the Wi-Fi PHY.
+    Delay, loss and complex CSI come from the simulated three-dimensional scene.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Live ray-traced channels</h3>
+      <p>Indoor and outdoor propagation with Sionna RT, Mitsuba and Dr.Jit. CPU and CUDA backends are available.</p></div>
+    <div class="card"><h3>MIMO PHY abstraction</h3>
+      <p>SISO, SU-MIMO and HE downlink MU-MIMO. The default PHY mapping averages uncoded bit-error probabilities over tones and streams. EESM requires a configured parameter. The HE uplink MU path uses explicitly configured trigger exchanges.</p></div>
+    <div class="card"><h3>RIS / IRS surfaces</h3>
+      <p>One passive, one-sided panel with configurable placement, orientation and per-cell phase. Profiles can change at runtime. Optional wall reflections can occur before or after the panel.</p></div>
+    <div class="card"><h3>Passive objects &amp; sensing</h3>
+      <p>Animated pedestrians can scatter radio waves and carry attached radios. Export CSI for sensing research, including micro-Doppler and device-free localization.</p></div>
+    <div class="card"><h3>Mobile radios and objects</h3>
+      <p>Use static radios or trajectories in indoor and outdoor scenes. Moving passive objects follow waypoints and use position-based P2P or P2MP with a fixed coherence time.</p></div>
+    <div class="card"><h3>Router &amp; live dashboard</h3>
+      <p>The ROUTER manages a session and isolated RT worker per client by default. The dashboard shows requests, link metrics and scene positions as simulations progress.</p></div>
+  </div>
+</div></section>
+
+<section id="architecture"><div class="wrap">
+  <div class="shead">
+    <h2>Architecture</h2>
+    <p>ns-3 runs the network simulation and requests fresh channels through its propagation cache.
+    The Python ROUTER dispatches each session to a Sionna RT worker. The worker updates the scene
+    and returns propagation delay, wideband loss and complex CSI to ns-3.</p>
+  </div>
+  <div class="arch" role="group" aria-label="ns3sionna components and interfaces">
+    <div class="node">
+      <h3>ns-3.40 · C++</h3>
+      <p class="sub">contrib/sionna module</p>
+      <ul>
+        <li>Wi-Fi PHY/MAC and scheduling</li>
+        <li>Traffic and node mobility</li>
+        <li>Propagation cache</li>
+        <li>CSI export for sensing</li>
+      </ul>
+    </div>
+    <div class="link">
+      <span class="arrow" aria-hidden="true"></span>
+      ZeroMQ<br>Protobuf<br><span class="details">Requests and CSI</span>
+    </div>
+    <div class="node">
+      <h3>Python ROUTER</h3>
+      <p class="sub">Sessions and dispatch</p>
+      <ul>
+        <li>One session per ns-3 client</li>
+        <li>Isolated RT workers by default</li>
+        <li>Checkpoints and worker recovery</li>
+        <li>Live dashboard via HTTP/SSE</li>
+      </ul>
+    </div>
+    <div class="link">
+      <span class="arrow" aria-hidden="true"></span>
+      Local IPC<br><span class="details">Requests and replies</span>
+    </div>
+    <div class="node">
+      <h3>Sionna RT worker</h3>
+      <p class="sub">Mitsuba and Dr.Jit · CPU/CUDA</p>
+      <ul>
+        <li>3D scenes and antenna arrays</li>
+        <li>RIS/IRS and moving scatterers</li>
+        <li>Propagation delay and path loss</li>
+        <li>Per-port, per-subcarrier CFR</li>
+      </ul>
+    </div>
+  </div>
+</div></section>
+
+<section id="examples"><div class="wrap">
+  <div class="shead">
+    <h2>Examples</h2>
+    <p>Explore outdoor coverage, moving scatterers and configurable reflecting surfaces.</p>
+  </div>
+  <div class="gal">
+    <article class="gitem"><img src="assets/munich2.png" alt="3D Munich scene with a ray-traced coverage overlay" width="856" height="780" loading="lazy">
+      <div class="cap"><h3><a href="https://github.com/tkn-tub/ns3sionna/blob/main/examples/example-munich-sionna.cc">Outdoor propagation</a></h3><p>Ray-traced coverage in the bundled Munich scene.</p></div></article>
+    <article class="gitem"><img src="assets/munich-crowd-preview.png" alt="Rooftop access point and pedestrians in a Munich plaza" width="1600" height="1080" loading="lazy">
+      <div class="cap"><h3><a href="assets/munich-crowd-preview.png">Crowd and micro-Doppler</a></h3><p>Five mobile Wi-Fi stations, ten passive pedestrians and per-station CSI from AP broadcasts.</p></div></article>
+    <article class="gitem"><img src="assets/ex2_munich_paper.jpg" alt="Outdoor Munich simulation studied in the ns3sionna paper" width="903" height="678" loading="lazy">
+      <div class="cap"><h3><a href="https://arxiv.org/abs/2412.20524">Published case study</a></h3><p>The outdoor scenario from the original ns3sionna paper.</p></div></article>
+  </div>
+  <p style="margin-top:20px"><a href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/ris.md">Start with the two RIS/IRS examples</a></p>
+</div></section>
+
+<section id="quickstart"><div class="wrap">
+  <div class="shead">
+    <h2>Quick start</h2>
+    <p>Follow the <a href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/quick-start.md">installation guide</a>
+    to download <code>ns-allinone-3.40.tar.bz2</code>, clone the module into <code>contrib/sionna</code>,
+    build ns-3 and set up Sionna RT on CPU or CUDA. Then run the two commands from the ns-3.40 root.</p>
+  </div>
+  <div class="terminal-grid">
+    <div class="term">
+      <div class="bar">Terminal 1 · ROUTER and dashboard</div>
+<pre><code><span class="g">source</span> .venv/bin/activate
+<span class="g">python -u</span> contrib/sionna/model/ns3sionna/ns3sionna_router.py \
+  --bind tcp://127.0.0.1:5555 --rt-fast --dashboard --dashboard-port 8080</code></pre>
+    </div>
+    <div class="term">
+      <div class="bar">Terminal 2 · 2×2 SU-MIMO example</div>
+<pre><code><span class="g">bash</span> contrib/sionna/examples/example-sumimo-sionna.sh \
+  --serverUrl=tcp://127.0.0.1:5555 --antennas=2 --simTime=5 --snr=true</code></pre>
+    </div>
+  </div>
+  <p>Wait for the ROUTER to report that it is ready before starting the example.
+  Open the <a href="http://127.0.0.1:8080">local dashboard</a> to watch ray-tracing requests,
+  link metrics and scene positions update as the simulation advances.</p>
+</div></section>
+
+<section id="docs"><div class="wrap">
+  <div class="shead">
+    <h2>Documentation</h2>
+  </div>
+  <div class="docs">
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/tutorial.md"><span class="ar">→</span><span><span class="t">Live tutorial</span><span class="d" style="display:block">SISO → SU-MIMO → 4-user DL MU-MIMO in one scene</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/mimo-phy.md"><span class="ar">→</span><span><span class="t">MIMO PHY reference</span><span class="d" style="display:block">Channel representation, SINR/PER, feedback limits</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/mimo-model.md"><span class="ar">→</span><span><span class="t">Model specification</span><span class="d" style="display:block">Full derivations and MATLAB cross-validation</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/ris.md"><span class="ar">→</span><span><span class="t">RIS / IRS guide</span><span class="d" style="display:block">Panel geometry, phase profiles, wall paths, CSI export</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/passive-objects.md"><span class="ar">→</span><span><span class="t">Passive objects</span><span class="d" style="display:block">Waypoint mobility and attached radio nodes</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/dashboard.md"><span class="ar">→</span><span><span class="t">Dashboard reference</span><span class="d" style="display:block">Live metrics, HTTP/SSE API and session retention</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/doc/provenance-cpu-increment.md"><span class="ar">→</span><span><span class="t">Validation &amp; provenance</span><span class="d" style="display:block">CPU regression suite, backend comparison</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/tree/main/examples"><span class="ar">→</span><span><span class="t">Examples index</span><span class="d" style="display:block">Launchers, benchmarks, TGax scenarios</span></span></a>
+    <a class="doc" href="https://github.com/tkn-tub/ns3sionna/blob/main/docker/docker_howto.md"><span class="ar">→</span><span><span class="t">Docker</span><span class="d" style="display:block">Reproducible CPU and CUDA environments</span></span></a>
+  </div>
+</div></section>
+
+<section id="citation"><div class="wrap">
+  <div class="shead">
+    <h2>Citation</h2>
+  </div>
+  <div class="citebox">
+    <div class="txt">
+      <p><b>A. Zubow, Y. Pilz, S. Rösler, F. Dressler:</b><br>
+      “Ns3 meets Sionna: Using Realistic Channels in Network Simulation,”<br>
+      <i>arXiv:2412.20524</i>, 2024. <a href="https://arxiv.org/abs/2412.20524">arxiv.org/abs/2412.20524</a></p>
+      <p style="margin-top:14px">Contact <b>Anatolij Zubow</b> or <b>Sascha Rösler</b> at the
+      Telecommunication Networks Group, <b>Technische Universität Berlin</b>.</p>
+    </div>
+    <pre class="bib">@misc{zubow2024ns3sionna,
+  title  = {Ns3 meets Sionna: Using Realistic Channels
+            in Network Simulation},
+  author = {Zubow, Anatolij and Pilz, Yannik and
+            Rösler, Sascha and Dressler, Falko},
+  year   = {2024},
+  eprint = {2412.20524},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.NI}
+}</pre>
+  </div>
+</div></section>
+
+</main>
+
+<footer><div class="wrap foot">
+  <div class="meta" style="text-align:left">
+    ns3sionna · TU Berlin · TKN<br>
+    Source: <a href="https://github.com/tkn-tub/ns3sionna">github.com/tkn-tub/ns3sionna</a>
+  </div>
+  <div class="meta">
+    ns-3.40 · Sionna RT 2.2 · PyTorch 2.9<br>
+    Mitsuba 3.9 · Dr.Jit 1.5 · ZeroMQ · Protobuf
+  </div>
+</div></footer>
+
+</body>
+</html>

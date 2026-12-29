@@ -31,14 +31,21 @@ SionnaMobilityModel::GetTypeId()
             .SetGroupName("Mobility")
             .AddConstructor<SionnaMobilityModel>()
             .AddAttribute("Model",
-                          "The model indicates whether ConstantPositionMobilityModel "
-                          "or RandomWalk2dMobilityModel is used",
+                          "The model indicates whether ConstantPositionMobilityModel, "
+                          "RandomWalk2dMobilityModel or a predefined waypoint path is used",
                           EnumValue(SionnaMobilityModel::MODEL_CONSTANT_POSITION),
                           MakeEnumAccessor(&SionnaMobilityModel::m_model),
                           MakeEnumChecker(SionnaMobilityModel::MODEL_CONSTANT_POSITION,
                                           "Constant Position",
                                           SionnaMobilityModel::MODEL_RANDOM_WALK,
-                                          "Random Walk"))
+                                          "Random Walk",
+                                          SionnaMobilityModel::MODEL_WAYPOINT,
+                                          "Waypoint"))
+            .AddAttribute("WaypointSpeed",
+                          "Constant travel speed [m/s] for the waypoint model (must be > 0).",
+                          DoubleValue(1.0),
+                          MakeDoubleAccessor(&SionnaMobilityModel::m_waypointSpeed),
+                          MakeDoubleChecker<double>())
             .AddAttribute("Mode",
                           "The mode indicates the condition used to "
                           "change the current speed and direction",
@@ -93,6 +100,10 @@ SionnaMobilityModel::GetModel() const
     {
         return "Random Walk";
     }
+    else if (m_model == SionnaMobilityModel::MODEL_WAYPOINT)
+    {
+        return "Waypoint";
+    }
     else
     {
         return "Constant Position";
@@ -143,6 +154,36 @@ Ptr<RandomVariableStream>
 SionnaMobilityModel::GetDirection() const
 {
     return m_direction;
+}
+
+void
+SionnaMobilityModel::AddWaypoint(const Vector& position, double pauseSeconds)
+{
+    m_waypoints.emplace_back(position, pauseSeconds);
+    // Keep the ns-3 position in sync with the start of the path so that
+    // GetPosition() returns a meaningful value before the first CSI request.
+    if (m_waypoints.size() == 1)
+    {
+        m_position = position;
+    }
+}
+
+void
+SionnaMobilityModel::SetWaypointSpeed(double speed)
+{
+    m_waypointSpeed = speed;
+}
+
+double
+SionnaMobilityModel::GetWaypointSpeed() const
+{
+    return m_waypointSpeed;
+}
+
+const std::vector<std::pair<Vector, double>>&
+SionnaMobilityModel::GetWaypoints() const
+{
+    return m_waypoints;
 }
 
 Vector
