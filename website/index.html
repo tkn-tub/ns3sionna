@@ -120,13 +120,23 @@
   .gal{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
   .gitem{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--bg2)}
   .gitem img{width:100%;height:210px;object-fit:cover;display:block}
+  .ris-comparison{margin:0}
+  .ris-comparison a{display:block}
   .ris-comparison img{height:auto;object-fit:contain}
+  .ris-comparison figcaption{padding:8px 18px;font-size:13.5px;color:var(--muted)}
   .gitem video{width:100%;height:210px;object-fit:contain;display:block;background:var(--bg)}
   .gitem .cap{padding:16px 18px}
   .gitem h3{font-size:15.5px;margin-bottom:4px}
   .gitem h3 a{color:var(--ink)}
   .gitem h3 a:hover{color:var(--cyan)}
   .gitem p{font-size:13.5px;color:var(--muted)}
+  .doppler-link{display:block}
+  /* The first panel ends at y=370 in the 1650 × 1800 figure. */
+  .doppler-preview{display:block;aspect-ratio:1420 / 375;overflow:hidden}
+  .gitem .doppler-preview img{width:116.1972%;max-width:none;height:auto}
+  .doppler-link .cap{display:block;font-size:13.5px}
+  .gitem .example-links{display:flex;flex-wrap:wrap;gap:4px 14px;
+    list-style:none;margin-top:12px;font-size:13.5px}
 
   /* quickstart */
   .term{background:#0d1424;border:1px solid var(--line);border-radius:16px;overflow:hidden;
@@ -298,13 +308,21 @@
   </div>
   <div class="gal">
     <article class="gitem">
-      <a class="ris-comparison" href="assets/apartment-ris-on.png">
-        <img src="assets/apartment-ris-on.png" alt="Southeast apartment view. An orange signal path reflects from the wall-mounted RIS and passes through the doorway to the station." width="1000" height="650" loading="lazy">
-      </a>
+      <figure class="ris-comparison">
+        <a href="assets/apartment-ris-off.png">
+          <img src="assets/apartment-ris-off.png" alt="Southeast view of the apartment scenario without RIS." width="1000" height="650" loading="lazy">
+        </a>
+        <figcaption>Without RIS · <strong>46.97 Mbit/s</strong></figcaption>
+      </figure>
+      <figure class="ris-comparison">
+        <a href="assets/apartment-ris-on.png">
+          <img src="assets/apartment-ris-on.png" alt="Southeast apartment view. An orange signal path reflects from the wall-mounted RIS and passes through the doorway to the station." width="1000" height="650" loading="lazy">
+        </a>
+        <figcaption>With RIS · <strong>86.55 Mbit/s</strong></figcaption>
+      </figure>
       <div class="cap">
         <h3>Indoor apartment with RIS</h3>
-        <p>Mean TCP goodput was <strong>46.97 Mbit/s without RIS</strong> and
-        <strong>86.55 Mbit/s with RIS</strong> in the paired 20 MHz SISO simulation.
+        <p>Mean TCP goodput from the paired 20 MHz SISO simulation.
         The orange path reflects from the wall-mounted panel beside the doorway.</p>
       </div>
     </article>
@@ -317,6 +335,22 @@
         <h3>Crowd and micro-Doppler</h3>
         <p>Five mobile Wi-Fi stations, ten passive pedestrians and per-station CSI from AP broadcasts.
         Colored lines show signal paths. Orange highlights mark scattering on passive pedestrians.</p>
+      </div>
+      <a class="doppler-link" href="assets/munich-micro-doppler-30s.png">
+        <span class="doppler-preview">
+          <img src="assets/munich-micro-doppler-30s.png" width="1650" height="1800"
+               loading="lazy" alt="Micro-Doppler spectrogram for STA 1.">
+        </span>
+        <span class="cap">View all five stations</span>
+      </a>
+      <div class="cap">
+        <p>In the 30 s run, the AP broadcast at 1 kHz using 80 MHz and HE MCS 0 after a 1 s association period.
+        Each station recorded CSI for all 29,000 broadcast PPDUs, and all 446 Doppler windows per station were usable.</p>
+        <ul class="example-links">
+          <li><a href="https://github.com/tkn-tub/ns3sionna/blob/main/examples/example-munich-crowd.cc">ns-3 scenario</a></li>
+          <li><a href="https://github.com/tkn-tub/ns3sionna/blob/main/examples/example-munich-crowd.sh">Run script</a></li>
+          <li><a href="https://github.com/tkn-tub/ns3sionna/blob/main/examples/plot-munich-crowd-doppler.py">Python analysis</a></li>
+        </ul>
       </div>
     </article>
     <article class="gitem"><img src="assets/ex2_munich_paper.jpg" alt="Outdoor Munich simulation studied in the ns3sionna paper" width="903" height="678" loading="lazy">
